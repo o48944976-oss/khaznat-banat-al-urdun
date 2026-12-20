@@ -1,0 +1,33 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {mkdtempSync,rmSync,mkdirSync,writeFileSync,existsSync}=require('node:fs'),{tmpdir}=require('node:os'),path=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
+const {execFileSync}=require('node:child_process'),{openDb,get,all}=require('../src/db'),{verifyPassword}=require('../src/auth');
+const ROOT=path.resolve(__dirname,'..');
+test('synthetic legacy migration is repeatable, accounts are locked, admin can reset, backup opens',async t=>{
+ const folder=mkdtempSync(path.join(tmpdir(),'khazna-migration-')),p=path.join(folder,'market.sqlite'),src=path.join(folder,'khaznat.db'),owner='0790000099';
+ t.after(()=>rmSync(folder,{recursive:true,force:true}));
+ const old=new DatabaseSync(src);
+ old.exec(`
+ CREATE TABLE users(id INTEGER PRIMARY KEY,phone TEXT,email TEXT,location TEXT,created_at TEXT);
+ CREATE TABLE items(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,description TEXT,price REAL,location TEXT,image_path TEXT,created_at TEXT);
+ CREATE TABLE favorites(id INTEGER PRIMARY KEY,user_id INTEGER,item_id INTEGER);
+ CREATE TABLE bag(id INTEGER PRIMARY KEY,user_id INTEGER,item_id INTEGER);
+ CREATE TABLE messages(id INTEGER PRIMARY KEY,sender_id INTEGER,receiver_id INTEGER,item_id INTEGER,message TEXT,created_at TEXT);
+ CREATE TABLE contact_messages(id INTEGER PRIMARY KEY,user_id INTEGER,subject TEXT,message TEXT,status TEXT,created_at TEXT);
+ INSERT INTO users VALUES(1,'0790000099','admin@example.test','عمّان','2024-01-01 00:00:00'),(2,'0790000001','member@example.test','عمّان','2024-01-01 00:00:00');
+ INSERT INTO items VALUES(1,2,'قطعة اختبار','وصف',12.5,'عمّان','/uploads/items/demo.png','2024-01-01 00:00:00'),(3,1,'قطعة أخرى','وصف',5,'عمّان','/uploads/items/demo.png','2024-01-01 00:00:00');
+ INSERT INTO bag VALUES(1,1,2);
+ INSERT INTO messages VALUES(1,1,2,2,'اختبار رسالة','2024-01-01 00:00:00'),(2,2,1,2,'اختبار رد','2024-01-01 00:01:00');
+ `);
+ old.close();
+ const images=path.join(folder,'uploads','items');mkdirSync(images,{recursive:true});writeFileSync(path.join(images,'demo.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X7VEAAAAASUVORK5CYII=','base64'));
+ const cmd=(script,args=[])=>execFileSync(process.execPath,[path.join(ROOT,'scripts',script),...args],{encoding:'utf8',env:{...process.env,DB_PATH:p}});
+ const result=cmd('migrate.js',[src,owner]);assert.match(result,/foreignKeyIssues": 0/);
+ assert.match(cmd('migrate.js',[src,owner]),/سابقاً/);
+ let db=openDb(p);assert.equal(get(db,'SELECT count(*) n FROM users').n,2);assert.equal(get(db,'SELECT count(*) n FROM users WHERE password_hash IS NULL').n,2);
+ assert.equal(get(db,"SELECT count(*) n FROM items WHERE status='active'").n,2);assert.equal(get(db,'SELECT count(*) n FROM messages').n,2);
+ assert.equal(get(db,'SELECT count(*) n FROM item_images').n,2);assert.equal(all(db,'PRAGMA foreign_key_check').length,0);db.close();
+ const output=cmd('admin.js'),match=output.match(/كلمة المرور: ([A-Za-z0-9_-]+)/);assert.ok(match);
+ db=openDb(p);let user=get(db,"SELECT id,phone,password_hash FROM users WHERE role='admin'");assert.equal(user.phone,owner);assert.ok(await verifyPassword(match[1],user.password_hash));db.close();
+ const backup=cmd('backup.js',[folder]).split('متسقة: ')[1].trim();assert.ok(existsSync(backup));db=openDb(backup);assert.equal(get(db,'PRAGMA integrity_check').integrity_check,'ok');assert.equal(get(db,'SELECT count(*) n FROM messages').n,2);db.close();
+});

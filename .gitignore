@@ -1,0 +1,12 @@
+data/
+legacy/
+.env
+*.sqlite*
+*.db*
+node_modules/
+backups/
+.env.*
+*.pem
+*.key
+*.rar
+*.zip
