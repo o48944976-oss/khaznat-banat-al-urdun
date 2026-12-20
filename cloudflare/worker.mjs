@@ -1,7 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {ASSETS} from './assets.mjs';
 import {validation as V} from './validation.mjs';
-import {capabilities,configured,oauthURL,exchangeOAuth,oauthFailureReference,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
+import {capabilities,configured,oauthURL,exchangeOAuth,oauthFailureReference,googleConnectivity,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
 export {LiveInbox};
 const {fail,str,id}=V;
 const ORDERED_IMAGES='SELECT x.id FROM item_images x LEFT JOIN market_item_image_order o ON o.image_id=x.id WHERE x.item_id=i.id ORDER BY o.position IS NULL,COALESCE(o.position,x.position)';
@@ -525,6 +525,9 @@ async function handle(req,env,ctx){
   if(p.startsWith('/api/admin/')){
    requireUser(u);const owner=u.role==='admin';
    if(!owner&&(!u.moderator||!['/api/admin/stats','/api/admin/items','/api/admin/reports'].some(x=>p===x||p.startsWith(x+'/'))))fail(403,'هذه الصلاحية للإدارة فقط');
+   if(m==='GET'&&p==='/api/admin/oauth-connectivity'){
+    requireAdmin(u);await rate('oauth-diagnostic:'+u.id,1,60000);return reply(await googleConnectivity(env));
+   }
    if(m==='GET'&&p==='/api/admin/stats')return reply(await get(`SELECT
     (SELECT COUNT(*) FROM users) users,
     (SELECT COUNT(*) FROM items i JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id WHERE ${ACTIVE}) items,
