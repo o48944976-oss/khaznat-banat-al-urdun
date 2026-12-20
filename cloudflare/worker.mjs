@@ -13,6 +13,12 @@ const NOT_BLOCKED='NOT EXISTS(SELECT 1 FROM market_blocks b WHERE (b.user_id=? A
 const COVER='('+ORDERED_IMAGES+' LIMIT 1)';
 const DATE="strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const parse=rows=>rows.map(r=>({...r,price:r.price_fils/1000,image_ids:JSON.parse(r.image_ids||'[]')}));
+function hasETag(request,tag){
+ return (request.headers.get('If-None-Match')??'').split(',').some(value=>{
+  const validator=value.trim();
+  return validator==='*'||validator.replace(/^W\//,'')===tag;
+ });
+}
 const bytes=n=>Buffer.from(crypto.getRandomValues(new Uint8Array(n)));
 const digest=async x=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x))).toString('hex');
 const LIFE=7*24*60*60*1000;
@@ -116,7 +122,7 @@ async function handle(req,env,ctx){
    if(!['GET','HEAD'].includes(m))fail(405,'طلب غير مدعوم');
    const file=Object.hasOwn(ASSETS,p)?ASSETS[p]:null;if(!file)fail(404,'الصفحة غير موجودة');
    const headers={...security,'Content-Type':file.type,'Cache-Control':'no-cache',ETag:file.etag,...(p==='/sw.js'?{'Service-Worker-Allowed':'/'}:{})};
-   if(req.headers.get('If-None-Match')===file.etag)return new Response(null,{status:304,headers});
+   if(hasETag(req,file.etag))return new Response(null,{status:304,headers});
    const asset=m==='HEAD'?null:file.gzip?new Blob([Buffer.from(file.body,'base64')]).stream().pipeThrough(new DecompressionStream('gzip')):file.base64?Buffer.from(file.body,'base64'):file.body;
    return new Response(asset,{headers});
   }
@@ -403,7 +409,7 @@ async function handle(req,env,ctx){
    if(!img||(!img.visible&&u?.id!==img.user_id&&u?.role!=='admin'&&!u?.moderator))fail(404,'الصورة غير متاحة');
    if(u&&u.id!==img.user_id&&await blocked(u.id,img.user_id))fail(404,'الصورة غير متاحة');
    const tag='"item-image-'+n+'"',headers={...security,'Content-Type':img.mime,'Cache-Control':'private, no-cache',ETag:tag};
-   if(req.headers.get('If-None-Match')===tag)return new Response(null,{status:304,headers});
+   if(hasETag(req,tag))return new Response(null,{status:304,headers});
    if(m==='HEAD')return new Response(null,{headers});
    const data=await get('SELECT content FROM item_images WHERE id=?',n);if(!data)fail(404,'الصورة غير متاحة');
    return new Response(Buffer.from(data.content,'base64'),{headers});

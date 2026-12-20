@@ -34,6 +34,8 @@ async function req(path,method='GET',body,cookie,status=200,extraHeaders={}){
  const result=r.headers.get('Content-Type')?.includes('json')?await r.json():await r.arrayBuffer();assert.equal(r.status,status,path+': '+JSON.stringify(result));for(let i=0;i<pending.length;i++)await pending[i];return {r,result,cookie:r.headers.get('Set-Cookie')?.split(';')[0]};
 }
 assert.equal((await req('/api/health')).result.version,'3.1');await req('/');await req('/fashion-banner.webp');await req('/sw.js');assert.equal((await req('/api/config')).result.oauth.google,false);
+const app=(await req('/app.js')).r;
+await req('/app.js','GET',undefined,undefined,304,{'If-None-Match':`"old", W/${app.headers.get('ETag')}`});
 assert.equal(sqlite.prepare('SELECT code FROM market_item_governorates WHERE item_id=100').get().code,'amman');
 await req('/api/logout','POST',undefined,undefined,403,{Origin:'https://outside.test'});
 await req('/api/register','POST',{phone:'0500000001',name:'Invalid',password:'test-password-one'},null,400);
@@ -53,7 +55,7 @@ sqlite.prepare("UPDATE users SET role='admin' WHERE id=?").run(third.result.user
 await req('/api/admin/items/'+n+'/review','PATCH',{review:'approved'},third.cookie);
 let market=(await req('/api/items?size=M&brand=Wesam&color=بيج&max_price=10&delivery=1')).result;assert.equal(market.total,1);assert.equal(market.items[0].image_ids.length,1);
 const imageId=market.items[0].image_ids[0];const photo=await req('/api/images/'+imageId);
-await req('/api/images/'+imageId,'GET',undefined,buyer.cookie,304,{'If-None-Match':photo.r.headers.get('ETag')});
+await req('/api/images/'+imageId,'GET',undefined,buyer.cookie,304,{'If-None-Match':`W/${photo.r.headers.get('ETag')}`});
 assert.equal((await req('/api/items?q=TEST&category=الملابس النسائية&governorate=amman&size=M')).result.items[0].id,n);
 assert.equal((await req('/api/items?q=TEST&governorate=aqaba')).result.total,0);
 await req('/api/favorites/'+n,'PUT',undefined,buyer.cookie);assert.equal((await req('/api/favorites','GET',undefined,buyer.cookie)).result[0].id,n);
