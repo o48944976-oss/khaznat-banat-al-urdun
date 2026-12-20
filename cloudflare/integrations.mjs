@@ -17,11 +17,31 @@ export async function oauthURL(env,p,state,verifier,nonce){
  return conf.authorize+'?'+q;
 }
 async function jsonFetch(url,options={}){const r=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw new Error('Provider request failed');return r.json()}
+const SAFE_OAUTH_CODES=new Set(['invalid_client','invalid_grant','invalid_request','unauthorized_client','redirect_uri_mismatch','access_denied','temporarily_unavailable']);
+class OAuthExchangeError extends Error{
+ constructor(reference){super('OAuth verification failed');this.reference=reference}
+}
+export function oauthFailureReference(error){
+ return error instanceof OAuthExchangeError && /^[A-Z0-9_-]{3,48}$/.test(error.reference)?error.reference:'OAUTH-UNEXPECTED';
+}
+async function oauthFetch(url,options,stage){
+ let response;
+ try{response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)})}
+ catch{throw new OAuthExchangeError(stage+'-NETWORK')}
+ let body;
+ try{body=await response.json()}catch{throw new OAuthExchangeError(stage+'-RESPONSE')}
+ if(!response.ok){
+  const reported=typeof body?.error==='string'&&SAFE_OAUTH_CODES.has(body.error)?body.error.toUpperCase():'HTTP_'+response.status;
+  throw new OAuthExchangeError(stage+'-'+reported);
+ }
+ return body;
+}
+
 async function validateJWT(token,conf,client,nonce){
  if(typeof token!=='string'||token.length>16000)throw new Error('Invalid identity token');
  const [a,b,c,...rest]=token.split('.');if(!a||!b||!c||rest.length)throw new Error('Invalid identity token');
  const h=JSON.parse(decode(a)),p=JSON.parse(decode(b));if(h.alg!=='RS256'||typeof h.kid!=='string')throw new Error('Invalid token header');
- const keys=await jsonFetch(conf.keys),jwk=keys.keys.find(k=>k.kid===h.kid&&k.kty==='RSA');if(!jwk)throw new Error('Unknown identity key');
+ const keys=await oauthFetch(conf.keys,{},'OAUTH-KEYS'),jwk=Array.isArray(keys?.keys)&&keys.keys.find(k=>k.kid===h.kid&&k.kty==='RSA');if(!jwk)throw new OAuthExchangeError('OAUTH-KEYS-UNKNOWN');
  const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
  const now=Math.floor(Date.now()/1000);
  if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(c),enc.encode(a+'.'+b))||!conf.issuer.includes(p.iss)||p.aud!==client||!Number.isFinite(p.exp)||p.exp<=now||!Number.isFinite(p.iat)||p.iat>now+120||p.nonce!==nonce||typeof p.sub!=='string'||!p.sub||p.sub.length>255)throw new Error('Identity validation failed');
@@ -31,7 +51,7 @@ export async function exchangeOAuth(env,p,code,verifier,nonce,appleUser){
  const conf=providers[p],client=env[p.toUpperCase()+'_CLIENT_ID'],secret=env[p.toUpperCase()+'_CLIENT_SECRET'];
  const params=new URLSearchParams({client_id:client,client_secret:secret,code,redirect_uri:env.PUBLIC_ORIGIN+'/api/oauth/'+p+'/callback',grant_type:'authorization_code'});
  if(p==='google')params.set('code_verifier',verifier);
- const token=p==='facebook'?await jsonFetch(conf.token+'?'+params):await jsonFetch(conf.token,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params});
+ const token=p==='facebook'?await jsonFetch(conf.token+'?'+params):await oauthFetch(conf.token,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:params.toString()},'OAUTH-TOKEN');
  if(p==='facebook'){
   const verified=await jsonFetch('https://graph.facebook.com/v27.0/debug_token?'+new URLSearchParams({input_token:token.access_token,access_token:client+'|'+secret}));
   if(!verified.data?.is_valid||String(verified.data.app_id)!==client||!verified.data.user_id)throw new Error('Invalid Facebook token');
@@ -39,7 +59,7 @@ export async function exchangeOAuth(env,p,code,verifier,nonce,appleUser){
   if(String(me.id)!==String(verified.data.user_id))throw new Error('Facebook subject mismatch');
   return {subject:String(me.id),name:me.name||'عضوة جديدة',email:null};
  }
- const claims=await validateJWT(token.id_token,conf,client,nonce);
+ let claims;try{claims=await validateJWT(token?.id_token,conf,client,nonce)}catch(error){if(error instanceof OAuthExchangeError)throw error;throw new OAuthExchangeError('OAUTH-IDENTITY')}
  let name=claims.name;
  if(p==='apple'&&appleUser){try{const v=JSON.parse(appleUser);name=[v.name?.firstName,v.name?.lastName].filter(Boolean).join(' ')}catch{}}
  return {subject:claims.sub,name:name||'عضوة جديدة',email:claims.email_verified===true||claims.email_verified==='true'?claims.email:null};
