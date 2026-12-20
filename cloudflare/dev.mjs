@@ -1,6 +1,6 @@
 // Local-only Worker-compatible development server; does not contact the production D1 database.
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdirSync,readdirSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
@@ -10,7 +10,10 @@ const dbPath=process.env.WESAM_DEV_DB||resolve('data/wesam-dev.sqlite');
 mkdirSync(dirname(dbPath),{recursive:true});
 const sqlite=new DatabaseSync(dbPath);
 sqlite.exec('PRAGMA foreign_keys=ON;'+readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
-sqlite.exec(readFileSync(new URL('./migrations/003_marketplace.sql',import.meta.url),'utf8'));
+const migrations=new URL('./migrations/',import.meta.url);
+for(const file of readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort()){
+ sqlite.exec(readFileSync(new URL(file,migrations),'utf8'));
+}
 const DB={
  prepare(sql){let params=[];return{bind(...p){params=p;return this},async first(){return sqlite.prepare(sql).get(...params)||null},async all(){return{results:sqlite.prepare(sql).all(...params)}},syncRun(){const r=sqlite.prepare(sql).run(...params);return{meta:{changes:r.changes,last_row_id:r.lastInsertRowid}}},async run(){return this.syncRun()}}},
  async batch(statements){sqlite.exec('BEGIN');try{const results=statements.map(s=>s.syncRun());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}

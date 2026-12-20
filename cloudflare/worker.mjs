@@ -1,12 +1,16 @@
 import {Buffer} from 'node:buffer';
 import {ASSETS} from './assets.mjs';
 import {validation as V} from './validation.mjs';
-import {capabilities,configured,oauthURL,exchangeOAuth,verifySMS,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
+import {capabilities,configured,oauthURL,exchangeOAuth,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
 export {LiveInbox};
 const {fail,str,id}=V;
+const ORDERED_IMAGES='SELECT x.id FROM item_images x LEFT JOIN market_item_image_order o ON o.image_id=x.id WHERE x.item_id=i.id ORDER BY o.position IS NULL,COALESCE(o.position,x.position)';
 const LIST=`SELECT i.id,i.user_id,i.title,i.description,i.price_fils,i.location,i.category,i.size,i.condition,i.status,i.created_at,u.name seller_name,u.status seller_status,COALESCE(d.brand,'') brand,COALESCE(d.color,'') color,COALESCE(d.neighborhood,'') neighborhood,COALESCE(d.delivery,0) delivery,COALESCE(d.negotiable,0) negotiable,COALESCE(d.reserved,0) reserved,COALESCE(d.review,'approved') review,COALESCE(d.review_note,'') review_note,CASE WHEN COALESCE(d.promoted_until,0)>unixepoch()*1000 THEN 1 ELSE 0 END promoted,COALESCE(pr.verified,0) seller_verified,(SELECT COUNT(*) FROM market_views WHERE item_id=i.id) views,
- (SELECT json_group_array(id) FROM (SELECT id FROM item_images WHERE item_id=i.id ORDER BY position)) image_ids FROM items i JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id LEFT JOIN market_profiles pr ON pr.user_id=u.id`;
+ (SELECT json_group_array(id) FROM (${ORDERED_IMAGES})) image_ids FROM items i JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id LEFT JOIN market_profiles pr ON pr.user_id=u.id`;
 const ACTIVE="i.status='active' AND u.status='active' AND COALESCE(d.review,'approved')='approved'";
+const VISIBLE="i.status IN ('active','sold') AND u.status='active' AND COALESCE(d.review,'approved')='approved'";
+const NOT_BLOCKED='NOT EXISTS(SELECT 1 FROM market_blocks b WHERE (b.user_id=? AND b.blocked_id=i.user_id) OR (b.user_id=i.user_id AND b.blocked_id=?))';
+const COVER='('+ORDERED_IMAGES+' LIMIT 1)';
 const DATE="strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const parse=rows=>rows.map(r=>({...r,price:r.price_fils/1000,image_ids:JSON.parse(r.image_ids||'[]')}));
 const bytes=n=>Buffer.from(crypto.getRandomValues(new Uint8Array(n)));
@@ -25,7 +29,7 @@ async function verifyPassword(pw,encoded){
  const expected=valid?key:'0'.repeat(64);let diff=0;for(let i=0;i<64;i++)diff|=got.charCodeAt(i)^expected.charCodeAt(i);
  return valid&&diff===0;
 }
-const publicUser=u=>({id:u.id,name:u.name,phone:u.phone.startsWith('oauth:')?null:u.phone,email:u.email,location:u.location,role:u.role,bio:u.bio||'',moderator:!!u.moderator,verified:!!u.verified,phone_verified:!!u.phone_verified,password_login:u.password_hash?.startsWith('pbkdf2$')??false});
+const publicUser=u=>({id:u.id,name:u.name,phone:u.phone.startsWith('oauth:')?null:u.phone,email:u.email,location:u.location,role:u.role,bio:u.bio||'',created_at:u.created_at,avatar:u.avatar??null,moderator:!!u.moderator,verified:!!u.verified,phone_verified:!!u.phone_verified,password_login:u.password_hash?.startsWith('pbkdf2$')??false});
 const security={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com wss:; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",'Strict-Transport-Security':'max-age=31536000'};
 async function handle(req,env,ctx){
  const db=env.DB,stmt=(sql,...p)=>db.prepare(sql).bind(...p),get=(sql,...p)=>stmt(sql,...p).first(),all=async(sql,...p)=>(await stmt(sql,...p).all()).results,run=async(sql,...p)=>(await stmt(sql,...p).run()).meta,batch=statements=>db.batch(statements);
@@ -33,7 +37,7 @@ async function handle(req,env,ctx){
  const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...security,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(cookie?{'Set-Cookie':cookie}:{})}});
  const token=/(?:^|;\s*)khazna_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.get('Cookie')||'')?.[1];
  const cookieValue=(value,maxAge)=>'khazna_session='+value+'; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age='+maxAge;
- async function identify(){if(!token)return null;return get("SELECT u.*,p.bio,p.verified,p.phone_verified,p.moderator FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN market_profiles p ON p.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.status='active' AND u.password_hash IS NOT NULL",await digest(token),Date.now())}
+ async function identify(){if(!token)return null;return get("SELECT u.*,p.bio,p.verified,p.phone_verified,p.moderator,a.version avatar FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN market_profiles p ON p.user_id=u.id LEFT JOIN market_avatars a ON a.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.status='active' AND u.password_hash IS NOT NULL",await digest(token),Date.now())}
  async function newSession(userId){const t=bytes(32).toString('hex');await run('INSERT INTO sessions VALUES (?,?,?)',await digest(t),userId,Date.now()+LIFE);cookie=cookieValue(t,LIFE/1000)}
  async function logout(){if(token)await run('DELETE FROM sessions WHERE hash=?',await digest(token));cookie=cookieValue('',0)}
  async function rate(key,max,period){
@@ -51,7 +55,7 @@ async function handle(req,env,ctx){
  }
  const pairWhere=c=>[c.low_id,c.high_id];
  const conversationIds='SELECT id FROM conversations WHERE MIN(buyer_id,seller_id)=? AND MAX(buyer_id,seller_id)=?';
- const profile=uid=>get('SELECT u.*,p.bio,p.verified,p.phone_verified,p.moderator FROM users u LEFT JOIN market_profiles p ON p.user_id=u.id WHERE u.id=?',uid);
+ const profile=uid=>get('SELECT u.*,p.bio,p.verified,p.phone_verified,p.moderator,a.version avatar FROM users u LEFT JOIN market_profiles p ON p.user_id=u.id LEFT JOIN market_avatars a ON a.user_id=u.id WHERE u.id=?',uid);
  const blocked=(a,b)=>get('SELECT 1 FROM market_blocks WHERE (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?)',a,b,b,a);
  const back=promise=>{if(ctx?.waitUntil)ctx.waitUntil(promise.catch(()=>{}));else promise.catch(()=>{})};
  const live=ids=>back(signal(env,ids));
@@ -62,7 +66,16 @@ async function handle(req,env,ctx){
    try{const status=await sendPush(env,sub,{title:'WESAM FASHION',body:kind==='message'?'وصلتك رسالة جديدة':title,url:thread?'/?chat='+thread:item?'/?item='+item:'/?notifications=1'});if(status===404||status===410)await run('DELETE FROM market_push WHERE endpoint=?',sub.endpoint)}catch{}
   }})())
  };
- const categories=async()=> (await all('SELECT name FROM market_categories WHERE active=1 ORDER BY position,name')).map(x=>x.name);
+ const categoryTree=(activeOnly=true)=>all('SELECT c.name,c.active,p.parent_name FROM market_categories c LEFT JOIN market_category_parents p ON p.name=c.name'+(activeOnly?' WHERE c.active=1':'')+' ORDER BY c.position,c.name');
+ const categories=async()=> (await categoryTree()).map(x=>x.name);
+ const governorates=(activeOnly=true)=>all('SELECT code,name,active FROM market_governorates'+(activeOnly?' WHERE active=1':'')+' ORDER BY position');
+ async function governorate(value,previous=''){
+  if(value===undefined)return previous;
+  const code=str(value,'المحافظة',0,24);
+  if(code&&code!==previous&&!await get('SELECT 1 FROM market_governorates WHERE code=? AND active=1',code))fail(400,'المحافظة غير متاحة');
+  return code;
+ }
+ const itemGovernorate=n=>get('SELECT g.code,g.name FROM market_item_governorates i JOIN market_governorates g ON g.code=i.code WHERE i.item_id=?',n);
  const listingValues=async(b,oldCategory)=>V.listing(b,[...await categories(),...(oldCategory?[oldCategory]:[])]);
  const detailValues=b=>[str(b.brand??'','الماركة',0,60),str(b.color??'','اللون',0,40),str(b.neighborhood??'','الحي',0,80),b.delivery===true||b.delivery==='1'?1:0,b.negotiable===true||b.negotiable==='1'?1:0];
  async function reviewStatus(u){return u.role==='admin'||(await get("SELECT value FROM market_settings WHERE key='review_required'"))?.value!=='1'?'approved':'pending'}
@@ -72,14 +85,16 @@ async function handle(req,env,ctx){
   await run(`INSERT INTO market_notifications(user_id,kind,title,body,item_id)
     SELECT a.user_id,'new_listing','قطعة جديدة تناسب اهتماماتك',?,? FROM (
      SELECT user_id FROM market_follows WHERE seller_id=?
-     UNION SELECT user_id FROM market_saved_searches WHERE (category='' OR category=?) AND (location='' OR instr(?,location)>0)
+     UNION SELECT s.user_id FROM market_saved_searches s LEFT JOIN market_search_governorates g ON g.search_id=s.id
+     WHERE (g.code IS NULL OR g.code=(SELECT code FROM market_item_governorates WHERE item_id=?))
+      AND (category='' OR category=?) AND (location='' OR instr(?,location)>0)
       AND (size='' OR lower(size)=lower(?)) AND (condition='' OR condition=?) AND max_price>=? AND min_price<=?
       AND (brand='' OR lower(brand)=lower(?)) AND (color='' OR lower(color)=lower(?)) AND (neighborhood='' OR lower(neighborhood)=lower(?))
       AND (delivery=0 OR ?=1) AND (verified=0 OR ?=1) AND (q='' OR instr(?,q)>0 OR instr(?,q)>0)
     ) a JOIN users u ON u.id=a.user_id WHERE a.user_id<>? AND u.status='active'
     AND NOT EXISTS(SELECT 1 FROM market_blocks b WHERE (b.user_id=a.user_id AND b.blocked_id=?) OR (b.user_id=? AND b.blocked_id=a.user_id))
     AND NOT EXISTS(SELECT 1 FROM market_notifications m WHERE m.user_id=a.user_id AND m.kind='new_listing' AND m.item_id=?)`,
-    i.title,n,i.user_id,i.category,i.location,i.size,i.condition,i.price_fils,i.price_fils,i.brand,i.color,i.neighborhood,i.delivery,i.seller_verified,i.title,i.description,i.user_id,i.user_id,i.user_id,n);
+    i.title,n,i.user_id,n,i.category,i.location,i.size,i.condition,i.price_fils,i.price_fils,i.brand,i.color,i.neighborhood,i.delivery,i.seller_verified,i.title,i.description,i.user_id,i.user_id,i.user_id,n);
   const recipients=await all("SELECT user_id FROM market_notifications WHERE item_id=? AND kind='new_listing' ORDER BY id DESC LIMIT 20",n);live(recipients.map(x=>x.user_id));
  }
  async function priceChange(n,price){
@@ -90,36 +105,45 @@ async function handle(req,env,ctx){
   await run('UPDATE market_price_alerts SET last_price=? WHERE item_id=?',price,n);
  }
  const audit=(u,action,target)=>stmt('INSERT INTO audit(actor_id,action,target_id) VALUES(?,?,?)',u.id,action,target);
- const addImages=(n,pics)=>pics.map((img,j)=>stmt('INSERT INTO item_images(item_id,mime,content,position) VALUES(?,?,?,?)',n,img.mime,img.content.toString('base64'),j));
+ const addImages=(key,pics)=>pics.map(img=>stmt(`WITH slots(position) AS (VALUES(0),(1),(2),(3))
+   INSERT INTO item_images(item_id,mime,content,position)
+   SELECT i.id,?,?,slots.position FROM items i CROSS JOIN slots WHERE i.publish_key=?
+    AND NOT EXISTS (SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.position=slots.position)
+   ORDER BY slots.position LIMIT 1`,img.mime,img.content.toString('base64'),key));
  try{
   const url=new URL(req.url),p=url.pathname,m=req.method,ip=req.headers.get('CF-Connecting-IP')||'unknown',match=r=>p.match(r);
   if(!p.startsWith('/api/')){
    if(!['GET','HEAD'].includes(m))fail(405,'طلب غير مدعوم');
    const file=Object.hasOwn(ASSETS,p)?ASSETS[p]:null;if(!file)fail(404,'الصفحة غير موجودة');
+   const headers={...security,'Content-Type':file.type,'Cache-Control':'no-cache',ETag:file.etag,...(p==='/sw.js'?{'Service-Worker-Allowed':'/'}:{})};
+   if(req.headers.get('If-None-Match')===file.etag)return new Response(null,{status:304,headers});
    const asset=m==='HEAD'?null:file.gzip?new Blob([Buffer.from(file.body,'base64')]).stream().pipeThrough(new DecompressionStream('gzip')):file.base64?Buffer.from(file.body,'base64'):file.body;
-   return new Response(asset,{headers:{...security,'Content-Type':file.type,'Cache-Control':'no-cache',...(p==='/sw.js'?{'Service-Worker-Allowed':'/'}:{})}});
+   return new Response(asset,{headers});
   }
   if(!['GET','HEAD'].includes(m)&&!/^\/api\/oauth\/apple\/callback$/.test(p)){
-   const origin=req.headers.get('Origin');if((origin&&origin!==url.origin)||req.headers.get('Sec-Fetch-Site')==='cross-site')fail(403,'مصدر الطلب غير مسموح');
+   if(req.headers.get('Origin')!==url.origin||req.headers.get('Sec-Fetch-Site')==='cross-site')fail(403,'مصدر الطلب غير مسموح');
   }
   const u=await identify();
-  async function read(){
-   const limit=(p==='/api/items'||/^\/api\/items\/\d+$/.test(p))&&['POST','PUT'].includes(m)?6*1024*1024:/^\/api\/conversations\/\d+\/messages$/.test(p)&&m==='POST'?1500000:48*1024;
-   if(!String(req.headers.get('Content-Type')||'').startsWith('application/json'))fail(415,'نوع الطلب غير مدعوم');
+  async function readText(type,limit){
+   if(req.headers.get('Content-Type')?.split(';',1)[0].trim().toLowerCase()!==type)fail(415,'نوع الطلب غير مدعوم');
    if(Number(req.headers.get('Content-Length'))>limit)fail(413,'حجم الطلب كبير جداً');
    let total=0;const chunks=[];if(!req.body)fail(400,'بيانات الطلب غير صالحة');
-   const reader=req.body.getReader();while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>limit){await reader.cancel();fail(413,'حجم الطلب كبير جداً')}chunks.push(value)}
-   let v;try{v=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{fail(400,'بيانات الطلب غير صالحة')}
+   const reader=req.body.getReader();while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>limit){await reader.cancel().catch(()=>{});fail(413,'حجم الطلب كبير جداً')}chunks.push(value)}
+   return Buffer.concat(chunks).toString('utf8');
+  }
+  async function read(){
+   const limit=(p==='/api/items'||/^\/api\/items\/\d+$/.test(p))&&['POST','PUT'].includes(m)?6*1024*1024:/^\/api\/conversations\/\d+\/messages$/.test(p)&&m==='POST'?1500000:p==='/api/me'&&m==='PUT'?185*1024:48*1024;
+   const raw=await readText('application/json',limit);
+   let v;try{v=JSON.parse(raw)}catch{fail(400,'بيانات الطلب غير صالحة')}
    if(!v||typeof v!=='object'||Array.isArray(v))fail(400,'بيانات الطلب غير صالحة');
    if(u&&!await identify())fail(401,'انتهت الجلسة');return v;
   }
   let a;
-  if(m==='GET'&&p==='/api/config')return reply({...capabilities(env),categories:await categories(),turnstile:env.TURNSTILE_SITE_KEY||null,review_required:(await get("SELECT value FROM market_settings WHERE key='review_required'"))?.value==='1'});
-  if(m==='POST'&&p==='/api/otp/send'){
-   if(!capabilities(env).otp)fail(503,'خدمة SMS لم يتم تفعيلها بعد');
-   await rate('otp:'+ip,4,900000);const b=await read(),ph=V.jordanPhone(b.phone);await rate('otp-phone:'+ph,3,900000);
-   if(!await verifySMS(env,ph))fail(502,'تعذر إرسال رمز التحقق');return reply({ok:true});
+  if(m==='GET'&&p==='/api/config'){
+   const tree=await categoryTree();
+   return reply({...capabilities(env),categories:tree.map(x=>x.name),categoryTree:tree,governorates:await governorates(),cities:await all('SELECT code,name FROM market_cities WHERE active=1 ORDER BY name'),turnstile:env.TURNSTILE_SITE_KEY||null,review_required:(await get("SELECT value FROM market_settings WHERE key='review_required'"))?.value==='1'});
   }
+  if(m==='POST'&&p==='/api/otp/send')fail(503,'التحقق برسائل SMS غير متاح');
   const oauthMatch=match(/^\/api\/oauth\/(google|apple|facebook)\/(start|callback)$/);
   if(oauthMatch){
    const [,provider,step]=oauthMatch;if(!configured(env,provider))fail(503,'طريقة الدخول غير مفعّلة بعد');
@@ -127,10 +151,10 @@ async function handle(req,env,ctx){
    if(step==='start'&&m==='GET'){
     await rate('oauth:'+ip,15,900000);const state=random(),verifier=random(),nonce=random();
     await run('INSERT INTO market_oauth_states VALUES(?,?,?,?,?)',await sha(state),provider,verifier,nonce,Date.now()+600000);
-    return new Response(null,{status:302,headers:{...security,Location:await oauthURL(env,provider,state,verifier,nonce),'Set-Cookie':'khazna_oauth='+state+'; Path=/api/oauth/; HttpOnly; Secure; SameSite=None; Max-Age=600'}});
+    return new Response(null,{status:302,headers:{...security,Location:await oauthURL(env,provider,state,verifier,nonce),'Cache-Control':'no-store','Set-Cookie':'khazna_oauth='+state+'; Path=/api/oauth/; HttpOnly; Secure; SameSite=None; Max-Age=600'}});
    }
    if(step==='callback'&&(m==='GET'||(m==='POST'&&provider==='apple'))){
-    let params=url.searchParams;if(m==='POST'){if(Number(req.headers.get('Content-Length'))>32768)fail(413,'طلب كبير');const t=await req.text();if(t.length>32768)fail(413,'طلب كبير');params=new URLSearchParams(t)}
+    const params=m==='POST'?new URLSearchParams(await readText('application/x-www-form-urlencoded',32768)):url.searchParams;
     const state=params.get('state')||'',code=params.get('code')||'',savedCookie=/(?:^|;\s*)khazna_oauth=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.get('Cookie')||'')?.[1];
     if(!state||state!==savedCookie||!code||code.length>4096)fail(400,'تعذر التحقق من جلسة الدخول؛ حاولي مجدداً');
     const saved=await get('DELETE FROM market_oauth_states WHERE hash=? AND provider=? AND expires>? RETURNING verifier,nonce',await sha(state),provider,Date.now());
@@ -165,6 +189,18 @@ async function handle(req,env,ctx){
    requireUser(u);const n=id(a[1]),image=id(a[2]),i=await findItem(n);if(i.user_id!==u.id)fail(403,'الصورة ليست لك');
    if(!(await run('DELETE FROM item_images WHERE id=? AND item_id=?',image,n)).changes)fail(404,'الصورة غير موجودة');return reply({ok:true});
   }
+  if((a=match(/^\/api\/items\/(\d+)\/image-order$/))&&m==='PUT'){
+   requireUser(u);const n=id(a[1]),b=await read(),i=await findItem(n);
+   if(i.user_id!==u.id||['hidden','deleted'].includes(i.status))fail(403,'لا يمكنك تعديل ترتيب هذه الصور');
+   if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>4)fail(400,'أرسلي ترتيب صور الإعلان');
+   const ids=b.ids.map(id);if(new Set(ids).size!==ids.length)fail(400,'ترتيب الصور غير صالح');
+   const result=await run(`WITH requested AS (SELECT key, value FROM json_each(?)), eligible AS (
+    SELECT x.id, requested.key position FROM requested JOIN item_images x ON x.id=requested.value WHERE x.item_id=?
+   ) INSERT OR REPLACE INTO market_item_image_order(image_id,position) SELECT id,position FROM eligible
+   WHERE (SELECT COUNT(*) FROM eligible)=? AND (SELECT COUNT(*) FROM item_images WHERE item_id=?)=?
+   AND EXISTS (SELECT 1 FROM items WHERE id=? AND user_id=? AND status NOT IN ('hidden','deleted'))`,JSON.stringify(ids),n,ids.length,n,ids.length,n,u.id);
+   if(!result.changes)fail(409,'تغيّرت الصور. أعيدي فتح الإعلان لتعديل الترتيب.');return reply({ok:true});
+  }
   if((a=match(/^\/api\/items\/(\d+)\/view$/))&&m==='POST'){
    const n=id(a[1]),i=await get(LIST+' WHERE i.id=? AND '+ACTIVE,n);if(!i)fail(404,'الإعلان غير متاح');if(u?.id===i.user_id)return reply({ok:true});
    const day=new Date(Date.now()+10800000).toISOString().slice(0,10),viewer=await digest(day+':'+(env.VISIT_SALT||'wesam')+':'+(u?'u'+u.id:ip+':'+(req.headers.get('User-Agent')||'')));
@@ -177,7 +213,8 @@ async function handle(req,env,ctx){
     (SELECT ROUND(AVG(rating),1) FROM market_reviews WHERE seller_id=u.id) rating
     FROM users u LEFT JOIN market_profiles p ON p.user_id=u.id WHERE u.id=? AND u.status='active'`,n);
    if(!seller||(u&&await blocked(u.id,n)))fail(404,'الحساب غير متاح');
-   const ads=parse(await all(LIST+' WHERE i.user_id=? AND '+ACTIVE+' ORDER BY i.id DESC LIMIT 100',n)),reviews=await all('SELECT r.rating,r.body,r.created_at,u.name reviewer FROM market_reviews r JOIN users u ON u.id=r.reviewer_id WHERE r.seller_id=? ORDER BY r.created_at DESC LIMIT 30',n);
+   const ads=parse(await all(LIST+' WHERE i.user_id=? AND '+VISIBLE+' ORDER BY i.id DESC LIMIT 150',n)),reviews=await all('SELECT r.rating,r.body,r.created_at,u.name reviewer FROM market_reviews r JOIN users u ON u.id=r.reviewer_id WHERE r.seller_id=? ORDER BY r.created_at DESC LIMIT 30',n);
+   seller.avatar=(await get('SELECT version FROM market_avatars WHERE user_id=?',n))?.version??null;
    return reply({seller,items:ads,reviews,following:!!(u&&await get('SELECT 1 FROM market_follows WHERE user_id=? AND seller_id=?',u.id,n))});
   }
   if((a=match(/^\/api\/sellers\/(\d+)\/follow$/))&&['PUT','DELETE'].includes(m)){
@@ -199,11 +236,13 @@ async function handle(req,env,ctx){
   if(m==='GET'&&p==='/api/following'){requireUser(u);return reply(await all('SELECT u.id,u.name,u.location FROM market_follows f JOIN users u ON u.id=f.seller_id WHERE f.user_id=? AND u.status=\'active\'',u.id))}
   if(m==='GET'&&p==='/api/notifications'){requireUser(u);return reply({items:url.searchParams.get('count')==='1'?[]:await all('SELECT * FROM market_notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),unread:(await get('SELECT COUNT(*) n FROM market_notifications WHERE user_id=? AND read_at IS NULL',u.id)).n})}
   if(m==='POST'&&p==='/api/notifications/read'){requireUser(u);await run('UPDATE market_notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL',u.id);return reply({ok:true})}
-  if(m==='GET'&&p==='/api/searches'){requireUser(u);return reply(await all('SELECT * FROM market_saved_searches WHERE user_id=? ORDER BY id DESC LIMIT 30',u.id))}
+  if(m==='GET'&&p==='/api/searches'){requireUser(u);return reply(await all("SELECT s.*,COALESCE(g.code,'') governorate FROM market_saved_searches s LEFT JOIN market_search_governorates g ON g.search_id=s.id WHERE s.user_id=? ORDER BY s.id DESC LIMIT 30",u.id))}
   if(m==='POST'&&p==='/api/searches'){
    requireUser(u);const b=await read();if((await get('SELECT COUNT(*) n FROM market_saved_searches WHERE user_id=?',u.id)).n>=30)fail(409,'الحد الأقصى 30 بحثاً');
    const price=b.max_price===''||b.max_price==null?100000000:Math.round(Number(b.max_price)*1000),min=b.min_price===''||b.min_price==null?0:Math.round(Number(b.min_price)*1000);if(!Number.isSafeInteger(price)||!Number.isSafeInteger(min)||min<0||price<min||price>100000000)fail(400,'السعر غير صالح');
-   await run('INSERT INTO market_saved_searches(user_id,label,q,category,location,size,condition,brand,color,neighborhood,min_price,max_price,delivery,verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',u.id,str(b.label||'بحثي','اسم البحث',1,80),str(b.q??'','بحث',0,100),str(b.category??'','قسم',0,80),str(b.location??'','مدينة',0,80),str(b.size??'','مقاس',0,40),str(b.condition??'','حالة',0,40),str(b.brand??'','ماركة',0,60),str(b.color??'','لون',0,40),str(b.neighborhood??'','حي',0,80),min,price,b.delivery==='1'?1:0,b.verified==='1'?1:0);return reply({ok:true},201);
+   const code=await governorate(b.governorate);
+   await batch([stmt('INSERT INTO market_saved_searches(user_id,label,q,category,location,size,condition,brand,color,neighborhood,min_price,max_price,delivery,verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',u.id,str(b.label||'بحثي','اسم البحث',1,80),str(b.q??'','بحث',0,100),str(b.category??'','قسم',0,80),str(b.location??'','مدينة',0,80),str(b.size??'','مقاس',0,40),str(b.condition??'','حالة',0,40),str(b.brand??'','ماركة',0,60),str(b.color??'','لون',0,40),str(b.neighborhood??'','حي',0,80),min,price,b.delivery==='1'?1:0,b.verified==='1'?1:0),
+    ...(code?[stmt('INSERT INTO market_search_governorates(search_id,code) VALUES(last_insert_rowid(),?)',code)]:[])]);return reply({ok:true},201);
   }
   if((a=match(/^\/api\/searches\/(\d+)$/))&&m==='DELETE'){requireUser(u);await run('DELETE FROM market_saved_searches WHERE id=? AND user_id=?',id(a[1]),u.id);return reply({ok:true})}
   if((a=match(/^\/api\/items\/(\d+)\/price-alert$/))&&['PUT','DELETE'].includes(m)){
@@ -224,7 +263,7 @@ async function handle(req,env,ctx){
    const b=await read(),days=Number(b.days||7);if(!Number.isInteger(days)||days<1||days>30)fail(400,'مدة غير صالحة');
    await run('INSERT INTO market_promotions(item_id,user_id,days) VALUES(?,?,?)',n,u.id,days);return reply({ok:true},201);
   }
-  if(m==='GET'&&p==='/api/health'){const version=await get("SELECT name FROM migrations WHERE name='003_marketplace'");return reply({ok:true,version:version?'3':'2'})}
+  if(m==='GET'&&p==='/api/health'){const version=await get("SELECT name FROM migrations WHERE name IN ('003_marketplace','004_governorates') ORDER BY name DESC LIMIT 1");return reply({ok:true,version:version?.name==='004_governorates'?'3.1':version?'3':'2'})}
   if(m==='GET'&&p==='/api/me')return reply({user:u?publicUser(u):null});
   async function botCheck(b){
    if(!env.TURNSTILE_SECRET)return;
@@ -234,11 +273,11 @@ async function handle(req,env,ctx){
   }
   if(m==='POST'&&p==='/api/register'){
    await rate('register:'+ip,8,900000);const b=await read(),ph=V.jordanPhone(b.phone),em=null,name=str(b.name,'الاسم',2,60),pw=V.password(b.password);
-   await botCheck(b);if(capabilities(env).otp){if(!/^\d{4,10}$/.test(String(b.otp||''))||!await verifySMS(env,ph,String(b.otp)))fail(400,'رمز التحقق غير صحيح')}
+   await botCheck(b);
    if(await get('SELECT id FROM users WHERE phone=? OR email=?',ph,em))fail(409,'رقم الهاتف أو البريد الإلكتروني مستخدم');
    const hashed=await hashPassword(pw);let key;
    try{key=(await run('INSERT INTO users(phone,email,name,location,password_hash) VALUES(?,?,?,?,?)',ph,em,name,str(b.location??'','المدينة',0,80),hashed)).last_row_id}catch(e){if(String(e.message).includes('UNIQUE'))fail(409,'رقم الهاتف أو البريد الإلكتروني مستخدم');throw e}
-   await run('INSERT OR IGNORE INTO market_profiles(user_id,phone_verified) VALUES(?,?)',key,capabilities(env).otp?1:0);await newSession(key);return reply({user:publicUser(await profile(key))},201);
+   await newSession(key);return reply({user:publicUser(await profile(key))},201);
   }
   if(m==='POST'&&p==='/api/login'){
    await rate('login:'+ip,15,900000);const b=await read(),ident=str(b.identifier,'رقم الهاتف أو البريد',3,254),key=ident.includes('@')?ident.toLowerCase():V.phone(ident);
@@ -262,7 +301,24 @@ async function handle(req,env,ctx){
   }
   if(m==='POST'&&p==='/api/logout'){await logout();return reply({ok:true})}
   if(m==='PUT'&&p==='/api/me'){
-   requireUser(u);const b=await read();await run('UPDATE users SET name=?,location=? WHERE id=?',str(b.name,'الاسم',2,60),str(b.location??'','المدينة',0,80),u.id);await run('INSERT INTO market_profiles(user_id,bio) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio',u.id,str(b.bio??'','نبذة',0,300));return reply({user:publicUser(await profile(u.id))});
+   requireUser(u);await rate('profile:'+u.id,10,3600000);const b=await read();
+   const edits=[stmt('UPDATE users SET name=?,location=? WHERE id=?',str(b.name,'الاسم',2,60),str(b.location??'','المدينة',0,80),u.id),stmt('INSERT INTO market_profiles(user_id,bio) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio',u.id,str(b.bio??'','نبذة',0,300))];
+   if(b.avatar===null)edits.push(stmt('DELETE FROM market_avatars WHERE user_id=?',u.id));
+   else if(b.avatar!==undefined){
+    const pic=V.images([b.avatar])[0];if(pic.content.length>128*1024)fail(400,'حجم صورة الحساب بعد الضغط كبير');
+    edits.push(stmt('INSERT INTO market_avatars VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,mime=excluded.mime,content=excluded.content',u.id,random(),pic.mime,pic.content.toString('base64')));
+   }
+   await batch(edits);return reply({user:publicUser(await profile(u.id))});
+  }
+  if(m==='POST'&&p==='/api/me/deletion-request'){
+   requireUser(u);await rate('privacy:'+u.id,3,3600000);
+   if(u.role==='admin')fail(403,'يحتاج حذف حساب المالك إلى نقل الإدارة أولاً');
+   const b=await read();if(b.confirm!==true||(!u.phone.startsWith('oauth:')&&!await verifyPassword(b.password,u.password_hash)))fail(400,'أكّدي الطلب وبيانات الحساب');
+   const results=await batch([stmt(`INSERT INTO reports(user_id,subject,body)
+    SELECT ?, 'طلب حذف الحساب والبيانات', 'طلب من صاحبة الحساب المسجّلة. يرجى مراجعة الهوية وأثر الحذف قبل التنفيذ.'
+    WHERE NOT EXISTS(SELECT 1 FROM market_privacy_requests WHERE user_id=?)`,u.id,u.id),
+    stmt('INSERT INTO market_privacy_requests (user_id,report_id) SELECT ?,last_insert_rowid() WHERE changes()>0',u.id)]);
+   return reply({ok:true},results[0].meta.changes?201:200);
   }
   if(m==='PUT'&&p==='/api/me/password'){
    requireUser(u);await rate('password:'+u.id,5,900000);const b=await read(),pw=V.password(b.newPassword);
@@ -275,43 +331,65 @@ async function handle(req,env,ctx){
    const q=(url.searchParams.get('q')||'').trim().slice(0,100),cat=url.searchParams.get('category')||'',sort=url.searchParams.get('sort')||'',loc=(url.searchParams.get('location')||'').trim().slice(0,80);
    const page=Math.max(1,Math.min(100000,Number(url.searchParams.get('page'))||1));if(!Number.isInteger(page))fail(400,'صفحة غير صالحة');
    let where=ACTIVE,params=[];
-   if(q){where+=" AND (instr(i.title,?)>0 OR instr(i.description,?)>0 OR instr(i.size,?)>0 OR instr(COALESCE(d.brand,''),?)>0)";params.push(q,q,q,q)}
-   if(cat){if(cat.length>80)fail(400,'القسم غير صالح');where+=' AND i.category=?';params.push(cat)}
+   if(q){where+=" AND (instr(lower(i.title),lower(?))>0 OR instr(lower(i.description),lower(?))>0 OR instr(lower(i.size),lower(?))>0 OR instr(lower(COALESCE(d.brand,'')),lower(?))>0)";params.push(q,q,q,q)}
+   if(cat){if(cat.length>80)fail(400,'القسم غير صالح');where+=' AND (i.category=? OR i.category IN (SELECT name FROM market_category_parents WHERE parent_name=?))';params.push(cat,cat)}
    if(loc){where+=' AND instr(i.location,?)>0';params.push(loc)}
+   const region=url.searchParams.get('governorate');
+   if(region){where+=' AND i.id IN (SELECT item_id FROM market_item_governorates WHERE code=?)';params.push(str(region,'المحافظة',1,24))}
    for(const [key,column,max] of [['size','i.size',40],['condition','i.condition',30],['brand','d.brand',60],['color','d.color',40],['neighborhood','d.neighborhood',80]]){
     const val=(url.searchParams.get(key)||'').trim().slice(0,max);if(val){where+=' AND lower('+column+')=lower(?)';params.push(val)}
    }
    for(const [key,op] of [['min_price','>='],['max_price','<=']]){const v=url.searchParams.get(key);if(v!==null&&v!==''){if(!/^\d{1,6}(\.\d{1,3})?$/.test(v)||Number(v)>100000)fail(400,'سعر غير صالح');where+=' AND i.price_fils'+op+'?';params.push(Math.round(Number(v)*1000))}}
    if(url.searchParams.get('delivery')==='1')where+=' AND d.delivery=1';
    if(url.searchParams.get('verified')==='1')where+=' AND pr.verified=1';
-   if(u){where+=' AND NOT EXISTS(SELECT 1 FROM market_blocks b WHERE (b.user_id=? AND b.blocked_id=i.user_id) OR (b.user_id=i.user_id AND b.blocked_id=?))';params.push(u.id,u.id)}
+   if(u){where+=' AND '+NOT_BLOCKED;params.push(u.id,u.id)}
    const order=sort==='cheap'?'i.price_fils ASC,i.id DESC':sort==='expensive'?'i.price_fils DESC,i.id DESC':sort==='popular'?'views DESC,i.id DESC':'promoted DESC,i.id DESC';
    const total=(await get('SELECT COUNT(*) count FROM items i JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id LEFT JOIN market_profiles pr ON pr.user_id=u.id WHERE '+where,...params)).count;
    return reply({items:parse(await all(LIST+' WHERE '+where+' ORDER BY '+order+' LIMIT 24 OFFSET ?',...params,(page-1)*24)),total,page});
   }
   if(m==='GET'&&p==='/api/my-items'){requireUser(u);return reply(parse(await all(LIST+" WHERE i.user_id=? AND i.status<>'deleted' ORDER BY i.id DESC",u.id)))}
   if(m==='POST'&&p==='/api/items'){
-   requireUser(u);await rate('item:'+u.id,20,3600000);const b=await read(),values=await listingValues(b),pics=V.images(b.images),key=crypto.randomUUID(),review=await reviewStatus(u);
-   const rows=await batch([stmt('INSERT INTO items(user_id,title,description,price_fils,location,category,size,condition,publish_key) VALUES(?,?,?,?,?,?,?,?,?)',u.id,...values,key),
+   requireUser(u);await rate('item:'+u.id,12,3600000);const b=await read(),values=await listingValues(b),pics=V.images(b.images),key=crypto.randomUUID(),review=await reviewStatus(u);
+   const code=await governorate(b.governorate);
+   const rows=await batch([stmt(`INSERT INTO items(user_id,title,description,price_fils,location,category,size,condition,publish_key)
+    SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM items WHERE user_id=? AND status='active')<100 AND NOT EXISTS (
+     SELECT 1 FROM items WHERE user_id=? AND status='active' AND lower(title)=lower(?) AND lower(location)=lower(?) AND price_fils=? AND category=?)`,u.id,...values,key,u.id,u.id,values[0],values[3],values[2],values[4]),
    stmt('INSERT INTO listing_details(item_id,brand,color,neighborhood,delivery,negotiable,review) SELECT id,?,?,?,?,?,? FROM items WHERE publish_key=?',...detailValues(b),review,key),
-   ...pics.map((img,j)=>stmt('INSERT INTO item_images(item_id,mime,content,position) SELECT id,?,?,? FROM items WHERE publish_key=?',img.mime,img.content.toString('base64'),j,key))]);const n=rows[0].meta.last_row_id;
+   ...(code?[stmt('INSERT INTO market_item_governorates(item_id,code) SELECT id,? FROM items WHERE publish_key=?',code,key)]:[]),
+   ...addImages(key,pics)]);if(!rows[0].meta.changes)fail(409,'يوجد إعلان مطابق أو بلغ حسابك حدّ الإعلانات النشطة');const n=rows[0].meta.last_row_id;
    if(review==='approved')back(announceListing(n));return reply({id:n,review},201);
   }
   if((a=match(/^\/api\/items\/(\d+)$/))){
    const n=id(a[1]),i=await findItem(n);
    if(m==='GET'){
     const row=await get(LIST+' WHERE i.id=?',n);
-    if((i.status!=='active'||row.seller_status!=='active'||row.review!=='approved')&&u?.id!==i.user_id&&u?.role!=='admin'&&!u?.moderator)fail(404,'الإعلان غير متاح');
-    if(u&&u.id!==i.user_id&&await blocked(u.id,i.user_id))fail(404,'الإعلان غير متاح');if(u?.id!==i.user_id&&u?.role!=='admin'&&!u?.moderator)row.review_note='';return reply(parse([row])[0]);
+    const visible=['active','sold'].includes(i.status)&&row.seller_status==='active'&&row.review==='approved';
+    const privileged=u?.id===i.user_id||u?.role==='admin'||u?.moderator;
+    if((!visible&&!privileged)||(u&&u.id!==i.user_id&&await blocked(u.id,i.user_id)))fail(404,'الإعلان غير متاح');
+    if(!privileged)row.review_note='';
+    const where=' WHERE i.id<>? AND i.category=? AND '+ACTIVE+(u?' AND '+NOT_BLOCKED:'');
+    const similar=visible?await all(LIST+where+' ORDER BY abs(i.price_fils-?),i.id DESC LIMIT 4',n,i.category,...(u?[u.id,u.id]:[]),i.price_fils):[];
+    return reply({...parse([row])[0],governorate:await itemGovernorate(n)??null,similar:parse(similar)});
    }
-   requireUser(u);if(u.id!==i.user_id)fail(403,'فقط صاحب الإعلان يستطيع تعديله');
-   if(m==='DELETE'){await run("UPDATE items SET status='deleted' WHERE id=? AND user_id=?",n,u.id);return reply({ok:true})}
+   requireUser(u);if(u.id!==i.user_id&&u.role!=='admin')fail(403,'تعديل الإعلان متاح لصاحبه أو مدير الموقع');
+   if(m==='DELETE'){
+    await batch([stmt("UPDATE items SET status='deleted' WHERE id=? AND status<>'deleted'",n),...(u.id!==i.user_id?[audit(u,'item_deleted',n)]:[])]);
+    return reply({ok:true});
+   }
    if(['hidden','deleted'].includes(i.status))fail(403,'الإعلان غير قابل للتعديل');
    if(m==='PUT'){
-    const b=await read(),values=await listingValues(b,i.category),pics=V.images(b.images,false),review=await reviewStatus(u);
-    const key=crypto.randomUUID(),statements=[stmt("UPDATE items SET title=?,description=?,price_fils=?,location=?,category=?,size=?,condition=?,publish_key=? WHERE id=? AND user_id=? AND status NOT IN ('hidden','deleted')",...values,key,n,u.id),stmt("INSERT INTO listing_details(item_id,brand,color,neighborhood,delivery,negotiable,review) SELECT id,?,?,?,?,?,? FROM items WHERE id=? AND publish_key=? ON CONFLICT(item_id) DO UPDATE SET brand=excluded.brand,color=excluded.color,neighborhood=excluded.neighborhood,delivery=excluded.delivery,negotiable=excluded.negotiable,review=excluded.review,review_note=''",...detailValues(b),review,n,key)];
-    if(pics){statements.push(stmt('DELETE FROM item_images WHERE item_id=? AND EXISTS(SELECT 1 FROM items WHERE id=? AND publish_key=?)',n,n,key),...pics.map((img,j)=>stmt('INSERT INTO item_images(item_id,mime,content,position) SELECT id,?,?,? FROM items WHERE id=? AND publish_key=?',img.mime,img.content.toString('base64'),j,n,key)))}
-    const results=await batch(statements);if(!results[0].meta.changes)fail(403,'الإعلان غير قابل للتعديل');if(review==='approved'&&values[2]<i.price_fils)back(priceChange(n,values[2]));return reply({ok:true,review});
+    const b=await read(),values=await listingValues(b,i.category),pics=V.images(b.images,false)??[],review=await reviewStatus(u);
+    const previous=(await itemGovernorate(n))?.code??'',code=await governorate(b.governorate,previous);
+    const key=crypto.randomUUID(),statements=[stmt("UPDATE items SET title=?,description=?,price_fils=?,location=?,category=?,size=?,condition=?,publish_key=? WHERE id=? AND status NOT IN ('hidden','deleted') AND (?=0 OR (SELECT COUNT(*) FROM item_images WHERE item_id=?)<=4-?)",...values,key,n,pics.length,n,pics.length),stmt("INSERT INTO listing_details(item_id,brand,color,neighborhood,delivery,negotiable,review) SELECT id,?,?,?,?,?,? FROM items WHERE id=? AND publish_key=? ON CONFLICT(item_id) DO UPDATE SET brand=excluded.brand,color=excluded.color,neighborhood=excluded.neighborhood,delivery=excluded.delivery,negotiable=excluded.negotiable,review=excluded.review,review_note=''",...detailValues(b),review,n,key)];
+    if(b.governorate!==undefined){
+     if(code)statements.push(stmt('INSERT INTO market_item_governorates(item_id,code) SELECT id,? FROM items WHERE publish_key=? ON CONFLICT(item_id) DO UPDATE SET code=excluded.code',code,key));
+     else statements.push(stmt('DELETE FROM market_item_governorates WHERE item_id IN (SELECT id FROM items WHERE publish_key=?)',key));
+    }
+    statements.push(...addImages(key,pics));
+    if(u.id!==i.user_id)statements.push(stmt("INSERT INTO audit(actor_id,action,target_id) SELECT ?,'item_edited',id FROM items WHERE publish_key=?",u.id,key));
+    const results=await batch(statements);
+    if(!results[0].meta.changes)fail(409,'تعذر حفظ الإعلان. تأكدي من أنه متاح وأن مجموع الصور لا يتجاوز أربع صور.');
+    if(review==='approved'&&values[2]<i.price_fils)back(priceChange(n,values[2]));return reply({ok:true,review});
    }
    
   }
@@ -320,10 +398,20 @@ async function handle(req,env,ctx){
    const b=await read();if(!['active','sold','reserved'].includes(b.status))fail(400,'حالة غير صالحة');
    if(!(await run("UPDATE items SET status=? WHERE id=? AND user_id=? AND status NOT IN ('hidden','deleted')",b.status==='reserved'?'active':b.status,n,u.id)).changes)fail(403,'الإعلان غير قابل للتعديل');await run('UPDATE listing_details SET reserved=? WHERE item_id=?',b.status==='reserved'?1:0,n);return reply({ok:true});
   }
-  if(m==='GET'&&(a=match(/^\/api\/images\/(\d+)$/))){
-   const img=await get(`SELECT x.mime,x.content,i.status,i.user_id,u.status seller_status,COALESCE(d.review,'approved') review FROM item_images x JOIN items i ON i.id=x.item_id JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id WHERE x.id=?`,id(a[1]));
-   if(!img||((img.status!=='active'||img.seller_status!=='active'||img.review!=='approved')&&u?.id!==img.user_id&&u?.role!=='admin'&&!u?.moderator))fail(404,'الصورة غير متاحة');
-   if(u&&u.id!==img.user_id&&await blocked(u.id,img.user_id))fail(404,'الصورة غير متاحة');return new Response(Buffer.from(img.content,'base64'),{headers:{...security,'Content-Type':img.mime,'Cache-Control':'private, no-cache'}});
+  if(['GET','HEAD'].includes(m)&&(a=match(/^\/api\/images\/(\d+)$/))){
+   const n=id(a[1]),img=await get(`SELECT x.mime,(${VISIBLE}) visible,i.user_id FROM item_images x JOIN items i ON i.id=x.item_id JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id WHERE x.id=?`,n);
+   if(!img||(!img.visible&&u?.id!==img.user_id&&u?.role!=='admin'&&!u?.moderator))fail(404,'الصورة غير متاحة');
+   if(u&&u.id!==img.user_id&&await blocked(u.id,img.user_id))fail(404,'الصورة غير متاحة');
+   const tag='"item-image-'+n+'"',headers={...security,'Content-Type':img.mime,'Cache-Control':'private, no-cache',ETag:tag};
+   if(req.headers.get('If-None-Match')===tag)return new Response(null,{status:304,headers});
+   if(m==='HEAD')return new Response(null,{headers});
+   const data=await get('SELECT content FROM item_images WHERE id=?',n);if(!data)fail(404,'الصورة غير متاحة');
+   return new Response(Buffer.from(data.content,'base64'),{headers});
+  }
+  if(m==='GET'&&(a=match(/^\/api\/avatars\/(\d+)\/([A-Za-z0-9_-]{43})$/))){
+   const n=id(a[1]),img=await get("SELECT a.mime,a.content FROM market_avatars a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.version=? AND u.status='active'",n,a[2]);
+   if(!img||(u&&u.id!==n&&await blocked(u.id,n)))fail(404,'الصورة غير متاحة');
+   return new Response(Buffer.from(img.content,'base64'),{headers:{...security,'Content-Type':img.mime,'Cache-Control':'private, no-cache'}});
   }
   if((a=match(/^\/api\/(favorites|bag)(?:\/(\d+))?$/))){
    requireUser(u);const table=a[1];
@@ -342,7 +430,10 @@ async function handle(req,env,ctx){
     (SELECT i.title FROM market_pair_items pi JOIN items i ON i.id=pi.item_id WHERE pi.pair_id=p.id ORDER BY pi.added_at DESC,pi.item_id DESC LIMIT 1) item_title,
     EXISTS(SELECT 1 FROM market_blocks b WHERE (b.user_id=? AND b.blocked_id=p.other_id) OR (b.user_id=p.other_id AND b.blocked_id=?)) blocked,
     EXISTS(SELECT 1 FROM market_blocks b WHERE b.user_id=? AND b.blocked_id=p.other_id) blocked_by_me
-    FROM members p JOIN users o ON o.id=p.other_id LEFT JOIN market_profiles pr ON pr.user_id=o.id ORDER BY COALESCE(last_id,0) DESC,p.id DESC LIMIT 300`,u.id,u.id,u.id,u.id,u.id,u.id,u.id);
+    FROM members p JOIN users o ON o.id=p.other_id LEFT JOIN market_profiles pr ON pr.user_id=o.id
+    LEFT JOIN market_hidden_threads h ON h.user_id=? AND h.pair_id=p.id
+    WHERE h.pair_id IS NULL OR COALESCE(last_id,0)>h.through_message
+    ORDER BY COALESCE(last_id,0) DESC,p.id DESC LIMIT 300`,u.id,u.id,u.id,u.id,u.id,u.id,u.id,u.id);
    return reply(list.map(t=>({...t,online:t.last_seen>Date.now()-90000})));
   }
   if(m==='POST'&&p==='/api/conversations'){
@@ -354,10 +445,20 @@ async function handle(req,env,ctx){
     stmt('INSERT OR IGNORE INTO market_pairs(id,low_id,high_id) SELECT MIN(id),?,? FROM conversations WHERE MIN(buyer_id,seller_id)=? AND MAX(buyer_id,seller_id)=? HAVING COUNT(*)>0',low,high,low,high),
     stmt('INSERT OR IGNORE INTO market_pair_items(pair_id,item_id) SELECT id,? FROM market_pairs WHERE low_id=? AND high_id=?',n,low,high)
    ]);
-   const pair=await get('SELECT id FROM market_pairs WHERE low_id=? AND high_id=?',low,high);if(!pair)fail(500,'تعذر إنشاء المحادثة');live([u.id,i.user_id]);return reply({id:pair.id,item_id:n},201);
+   const pair=await get('SELECT id FROM market_pairs WHERE low_id=? AND high_id=?',low,high);if(!pair)fail(500,'تعذر إنشاء المحادثة');
+   await run('DELETE FROM market_hidden_threads WHERE user_id=? AND pair_id=?',u.id,pair.id);
+   live([u.id,i.user_id]);return reply({id:pair.id,item_id:n},201);
+  }
+  if((a=match(/^\/api\/conversations\/(\d+)\/hide$/))&&m==='PUT'){
+   const c=await thread(id(a[1]),u);
+   await run(`INSERT INTO market_hidden_threads SELECT ?,?,COALESCE(MAX(id),0) FROM messages
+    WHERE conversation_id IN (${conversationIds}) ON CONFLICT(user_id,pair_id) DO UPDATE SET through_message=excluded.through_message`,u.id,c.id,...pairWhere(c));
+   return reply({ok:true});
   }
   if((a=match(/^\/api\/conversations\/(\d+)\/context$/))&&m==='GET'){
-   const c=await thread(id(a[1]),u);const items=await all('SELECT i.id,i.title,i.status,i.price_fils/1000.0 price,i.user_id FROM market_pair_items pi JOIN items i ON i.id=pi.item_id WHERE pi.pair_id=? ORDER BY pi.added_at DESC,i.id DESC',c.id);
+   const c=await thread(id(a[1]),u);const items=await all(`SELECT i.id,i.title,i.status,i.price_fils/1000.0 price,i.user_id,
+    CASE WHEN ${VISIBLE} AND ${NOT_BLOCKED} THEN ${COVER} END image_id FROM market_pair_items pi JOIN items i ON i.id=pi.item_id
+    JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id WHERE pi.pair_id=? ORDER BY pi.added_at DESC,i.id DESC`,u.id,u.id,c.id);
    const other=await get("SELECT name,status FROM users WHERE id=?",c.other_id),pr=await get('SELECT last_seen FROM market_profiles WHERE user_id=?',c.other_id);
    return reply({id:c.id,other_id:c.other_id,items,blocked:!!await blocked(u.id,c.other_id),blocked_by_me:!!await get('SELECT 1 FROM market_blocks WHERE user_id=? AND blocked_id=?',u.id,c.other_id),other_status:other.status,online:(pr?.last_seen||0)>Date.now()-90000});
   }
@@ -383,9 +484,13 @@ async function handle(req,env,ctx){
     await rate('message:'+u.id,60,60000);if(await blocked(u.id,c.other_id)||!await get("SELECT id FROM users WHERE id=? AND status='active' AND password_hash IS NOT NULL",c.other_id))fail(409,'المحادثة غير متاحة حالياً');
     const b=await read(),pic=b.image?V.images([b.image])[0]:null,msg=str(b.body|| (pic?'[صورة]':''),'الرسالة',1,2000),item=b.item_id?id(b.item_id):null;
     if(item&&!await get('SELECT 1 FROM market_pair_items WHERE pair_id=? AND item_id=?',c.id,item))fail(403,'الإعلان ليس مرتبطاً بهذه المحادثة');
-    const statements=[stmt('INSERT INTO messages(conversation_id,sender_id,body) VALUES(?,?,?)',c.id,u.id,msg),stmt('INSERT INTO market_message_context(message_id,item_id) SELECT last_insert_rowid(),?',item)];
-    if(pic)statements.push(stmt('INSERT INTO market_message_images(message_id,mime,content) VALUES(last_insert_rowid(),?,?)',pic.mime,pic.content.toString('base64')));
+    const statements=[stmt(`INSERT INTO messages(conversation_id,sender_id,body) SELECT ?,?,?
+     WHERE NOT EXISTS (SELECT 1 FROM market_blocks WHERE (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?))
+     AND EXISTS (SELECT 1 FROM users WHERE id=? AND status='active' AND password_hash IS NOT NULL)`,c.id,u.id,msg,u.id,c.other_id,c.other_id,u.id,c.other_id),
+     stmt('INSERT INTO market_message_context(message_id,item_id) SELECT last_insert_rowid(),? WHERE changes()>0',item)];
+    if(pic)statements.push(stmt('INSERT INTO market_message_images(message_id,mime,content) SELECT last_insert_rowid(),?,? WHERE changes()>0',pic.mime,pic.content.toString('base64')));
     const results=await batch(statements);const key=results[0].meta.last_row_id;
+    if(!results[0].meta.changes)fail(409,'المحادثة غير متاحة حالياً');
     await run('DELETE FROM market_typing WHERE pair_id=? AND user_id=?',c.id,u.id);
     back(note(c.other_id,'message','رسالة جديدة',u.name,null,c.id));live([u.id,c.other_id]);return reply({id:key},201);
    }
@@ -411,14 +516,19 @@ async function handle(req,env,ctx){
    if(!owner&&(!u.moderator||!['/api/admin/stats','/api/admin/items','/api/admin/reports'].some(x=>p===x||p.startsWith(x+'/'))))fail(403,'هذه الصلاحية للإدارة فقط');
    if(m==='GET'&&p==='/api/admin/stats')return reply(await get(`SELECT
     (SELECT COUNT(*) FROM users) users,
-    (SELECT COUNT(*) FROM items i LEFT JOIN listing_details d ON d.item_id=i.id WHERE i.status='active' AND d.review='approved') items,
+    (SELECT COUNT(*) FROM items i JOIN users u ON u.id=i.user_id LEFT JOIN listing_details d ON d.item_id=i.id WHERE ${ACTIVE}) items,
+    (SELECT COUNT(*) FROM items WHERE status='sold') sold,
     (SELECT COUNT(*) FROM messages) messages,(SELECT COUNT(*) FROM reports WHERE status='new') reports,
     (SELECT COUNT(*) FROM items i JOIN listing_details d ON d.item_id=i.id WHERE i.status='active' AND d.review='pending') pending,
     (SELECT COUNT(*) FROM market_visits WHERE day=date('now','+3 hours')) visitors,
     (SELECT COUNT(*) FROM market_views WHERE day=date('now','+3 hours')) views,
     (SELECT COUNT(*) FROM market_promotions WHERE status='pending') promotions`));
-   if(m==='GET'&&p==='/api/admin/users')return reply(await all(`SELECT u.id,u.name,CASE WHEN u.phone LIKE 'oauth:%' THEN NULL ELSE u.phone END phone,u.email,u.location,u.role,u.status,u.created_at,u.password_hash IS NULL needs_reset,COALESCE(p.verified,0) verified,COALESCE(p.phone_verified,0) phone_verified,COALESCE(p.moderator,0) moderator,
-     (SELECT COUNT(*) FROM items WHERE user_id=u.id AND status<>'deleted') items_count,(SELECT COUNT(*) FROM market_report_context WHERE reported_user=u.id) reports_count FROM users u LEFT JOIN market_profiles p ON p.user_id=u.id ORDER BY id DESC LIMIT 500`));
+   if(m==='GET'&&p==='/api/admin/users'){
+    const q=str(url.searchParams.get('q')??'','البحث',0,120);
+    return reply(await all(`SELECT u.id,u.name,CASE WHEN u.phone LIKE 'oauth:%' THEN NULL ELSE u.phone END phone,u.email,u.location,u.role,u.status,u.created_at,u.password_hash IS NULL needs_reset,COALESCE(p.verified,0) verified,COALESCE(p.phone_verified,0) phone_verified,COALESCE(p.moderator,0) moderator,
+     (SELECT COUNT(*) FROM items WHERE user_id=u.id AND status<>'deleted') items_count,(SELECT COUNT(*) FROM market_report_context WHERE reported_user=u.id) reports_count FROM users u LEFT JOIN market_profiles p ON p.user_id=u.id
+     WHERE (?='' OR instr(lower(u.name),lower(?))>0 OR instr(COALESCE(u.email,''),lower(?))>0 OR (u.phone NOT LIKE 'oauth:%' AND instr(u.phone,?)>0)) ORDER BY u.id DESC LIMIT 200`,q,q,q,q));
+   }
    if(m==='GET'&&p==='/api/admin/items')return reply(parse(await all(LIST+" ORDER BY CASE WHEN d.review='pending' THEN 0 ELSE 1 END,i.id DESC LIMIT 500")));
    if(m==='GET'&&p==='/api/admin/reports')return reply(await all(`SELECT r.*,u.name user_name,CASE WHEN u.phone LIKE 'oauth:%' THEN NULL ELSE u.phone END user_phone,i.title item_title,x.reported_user,x.pair_id,t.name reported_name FROM reports r JOIN users u ON u.id=r.user_id LEFT JOIN items i ON i.id=r.item_id LEFT JOIN market_report_context x ON x.report_id=r.id LEFT JOIN users t ON t.id=x.reported_user ORDER BY r.id DESC LIMIT 500`));
    if(m==='GET'&&p==='/api/admin/audit')return reply(await all('SELECT a.*,u.name actor_name FROM audit a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200'));
@@ -427,12 +537,30 @@ async function handle(req,env,ctx){
     popular:await all("SELECT i.id,i.title,i.category,COUNT(*) views FROM market_views v JOIN items i ON i.id=v.item_id GROUP BY v.item_id ORDER BY views DESC LIMIT 20"),
     flagged:await all("SELECT i.id,i.title,i.user_id,COUNT(*) duplicates FROM items i JOIN items j ON j.user_id=i.user_id AND lower(j.title)=lower(i.title) AND j.status<>'deleted' WHERE i.status<>'deleted' GROUP BY i.id HAVING COUNT(*)>1 ORDER BY duplicates DESC LIMIT 50")
    });
-   if(m==='GET'&&p==='/api/admin/categories')return reply(await all('SELECT * FROM market_categories ORDER BY position,name'));
+   if(m==='GET'&&p==='/api/admin/categories')return reply(await categoryTree(false));
    if(m==='POST'&&p==='/api/admin/categories'){
     const b=await read(),name=str(b.name,'اسم القسم',2,80),active=b.active===false?0:1;
-    await run('INSERT INTO market_categories(name,active) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET active=excluded.active',name,active);return reply({ok:true});
+    const edits=[stmt('INSERT INTO market_categories(name,active) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET active=excluded.active',name,active)];
+    if(b.parent!==undefined){
+     const parent=str(b.parent,'القسم الرئيسي',0,80);
+     if(parent){
+      if(name===parent||!await get('SELECT c.name FROM market_categories c LEFT JOIN market_category_parents p ON p.name=c.name WHERE c.name=? AND p.name IS NULL',parent)||await get('SELECT 1 FROM market_category_parents WHERE parent_name=?',name))fail(400,'اختاري قسماً رئيسياً صالحاً');
+      edits.push(stmt('INSERT INTO market_category_parents VALUES(?,?) ON CONFLICT(name) DO UPDATE SET parent_name=excluded.parent_name',name,parent));
+     }else edits.push(stmt('DELETE FROM market_category_parents WHERE name=?',name));
+    }
+    await batch([...edits,audit(u,'category_updated',0)]);return reply({ok:true});
    }
-   if(m==='GET'&&p==='/api/admin/settings')return reply({review_required:(await get("SELECT value FROM market_settings WHERE key='review_required'"))?.value==='1'});
+   if(m==='GET'&&p==='/api/admin/locations')return reply({governorates:await governorates(false),cities:await all('SELECT code,name,active FROM market_cities ORDER BY name')});
+   if(m==='PUT'&&p==='/api/admin/locations'){
+    const b=await read(),code=str(b.code,'المحافظة',1,24),active=b.active===false?0:1;
+    if(!await get('SELECT 1 FROM market_governorates WHERE code=?',code))fail(400,'المحافظة غير صالحة');
+    const edit=b.city?stmt('INSERT INTO market_cities VALUES(?,?,?) ON CONFLICT(code,name) DO UPDATE SET active=excluded.active',code,str(b.city,'المدينة',2,80),active):stmt('UPDATE market_governorates SET active=? WHERE code=?',active,code);
+    await batch([edit,audit(u,b.city?'city_updated':'governorate_updated',0)]);return reply({ok:true});
+   }
+   if(m==='GET'&&p==='/api/admin/settings'){
+    const service=capabilities(env),usage=await get('SELECT media_bytes FROM market_storage_budget WHERE id=1');
+    return reply({review_required:(await get("SELECT value FROM market_settings WHERE key='review_required'"))?.value==='1',services:{...service,push:!!service.push,turnstile:!!(env.TURNSTILE_SITE_KEY&&env.TURNSTILE_SECRET)},media_bytes:usage.media_bytes,media_limit:314572800});
+   }
    if(m==='PUT'&&p==='/api/admin/settings'){
     const b=await read();await batch([stmt("INSERT INTO market_settings VALUES('review_required',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",b.review_required===true?'1':'0'),audit(u,'review_settings',0)]);return reply({ok:true});
    }
@@ -474,6 +602,6 @@ async function handle(req,env,ctx){
    }
   }
   fail(404,'المسار غير موجود');
- }catch(e){if(!e.status)console.error('Request failed:',e.message);return reply({error:e.status?e.message:'حدث خطأ في الخادم، حاول مجدداً'},e.status||500)}
+ }catch(e){if(String(e.message).includes('media_budget'))return reply({error:'توقّف رفع الصور مؤقتاً لحماية سعة التخزين المتاحة'},507);if(!e.status)console.error('Request failed:',e.message);return reply({error:e.status?e.message:'حدث خطأ في الخادم، حاول مجدداً'},e.status||500)}
 }
 export default {fetch:handle,async scheduled(event,env){await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM rate_limits WHERE until<?').bind(Date.now()),env.DB.prepare('DELETE FROM market_oauth_states WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM market_typing WHERE until<?').bind(Date.now()),env.DB.prepare("DELETE FROM market_visits WHERE day<date('now','-90 days')"),env.DB.prepare("DELETE FROM market_notifications WHERE read_at IS NOT NULL AND created_at<datetime('now','-90 days')")])}};

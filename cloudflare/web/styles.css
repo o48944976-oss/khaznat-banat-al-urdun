@@ -19,3 +19,22 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 @media(max-width:1100px){.brand{min-width:0}.brand-name{font-size:18px}.brand small{font-size:10px}.hero-fashion .hero-content{padding:25px}.hero-art{min-height:270px}.hero-art img{max-height:335px}}
 @media(max-width:760px){.topbar{padding:9px 12px}.brand{gap:7px}.brandmark{width:35px;height:35px;font-size:17px}.brand-name{font-size:15px;letter-spacing:.35px}.brand strong{font-size:15px}.brand small{font-size:9px;letter-spacing:.15px}.top-actions{gap:3px}.notification-button{font-size:16px!important}.sidebar{top:109px;background:#fffdf9}.hero-fashion{grid-template-columns:minmax(0,1fr) minmax(120px,.85fr);min-height:185px;border-radius:12px;margin-bottom:20px}.hero-fashion .hero-content{padding:16px 12px}.hero-fashion .hero-index{font-size:19px;letter-spacing:.4px;margin-bottom:10px}.hero-fashion .hero-index span{font-size:10px;letter-spacing:0}.hero-fashion h1{font-size:20px;margin-bottom:8px}.hero-fashion p{font-size:11px;line-height:1.65}.hero-fashion .btn{font-size:12px;padding:9px 10px;margin-top:13px}.hero-art{min-height:0}.hero-art img{max-height:270px;height:auto;width:100%;object-fit:contain}.hero-kicker{display:none}.filters{padding:10px}.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.chat-controls{max-width:100%}.chat-top{flex-wrap:wrap}.chat-shell{height:calc(100dvh - 252px);min-height:420px}.site-footer{flex-direction:column;gap:4px}.seller-avatar{width:62px;height:62px}.seller-stats{gap:12px}.advanced .filter-row input{min-width:96px}.item-card .card-body{padding:11px;}.card-actions{flex-wrap:wrap}}
 @media(max-width:360px){.hero-fashion{grid-template-columns:1fr}.hero-art img{max-height:220px;width:auto}.hero-fashion .hero-content{padding:17px}.brand-name{font-size:13px}.brand strong{font-size:13px}}
+.site-footer nav,.policy-page nav{display:flex;gap:.75rem 1.25rem;flex-wrap:wrap}
+.site-footer a,.policy-page a:not(.btn){color:#654328;text-underline-offset:.2em;text-decoration:underline}
+.policy-page{width:min(100% - 2rem,48rem);margin:2rem auto;display:grid;gap:1rem;line-height:1.8}
+.policy-page h1{font-size:clamp(1.6rem,4vw,2.4rem);line-height:1.4}
+.policy-page section{scroll-margin-top:1rem}
+.policy-page details{padding:.5rem 0;border-bottom:1px solid #e8d8c6}
+.policy-page summary{font-weight:600;cursor:pointer}
+.profile-intro,.chat-listing{display:flex;align-items:center;gap:.75rem;margin-block:.75rem}
+.profile-avatar{display:inline-grid;place-items:center;width:4.5rem;height:4.5rem;border-radius:50%;background:#f3e5d7;color:#583724;object-fit:cover;font-size:1.5rem}
+img.seller-avatar{object-fit:cover}
+.chat-listing{margin:0;padding:.5rem .8rem;background:#faf3e9;border-bottom:1px solid #e8d8c6}
+.chat-listing img{width:3rem;height:3rem;object-fit:cover;border-radius:.4rem}
+.chat-listing div{flex:1;min-width:0;overflow-wrap:anywhere}
+.chat-listing small{display:block;color:#654328}
+.similar-list{margin-top:1.25rem;border-top:1px solid #e8d8c6;padding-top:1rem}
+.similar-list .item-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+.service-list{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
+.service-list dd{margin:0}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #7c4e2d;outline-offset:3px}

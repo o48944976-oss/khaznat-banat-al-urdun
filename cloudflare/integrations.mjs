@@ -5,10 +5,10 @@ export const sha=async value=>b64(await crypto.subtle.digest('SHA-256',enc.encod
 const providers={
  google:{authorize:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',keys:'https://www.googleapis.com/oauth2/v3/certs',issuer:['https://accounts.google.com','accounts.google.com'],scope:'openid email profile'},
  apple:{authorize:'https://appleid.apple.com/auth/authorize',token:'https://appleid.apple.com/auth/token',keys:'https://appleid.apple.com/auth/keys',issuer:['https://appleid.apple.com'],scope:'name email'},
- facebook:{authorize:'https://www.facebook.com/v27.0/dialog/oauth',token:'https://graph.facebook.com/v27.0/oauth/access_token',scope:'email,public_profile'}
+ facebook:{authorize:'https://www.facebook.com/v27.0/dialog/oauth',token:'https://graph.facebook.com/v27.0/oauth/access_token',scope:'public_profile'}
 };
 export function configured(env,p){return Boolean(providers[p]&&env[p.toUpperCase()+'_CLIENT_ID']&&env[p.toUpperCase()+'_CLIENT_SECRET']&&env.PUBLIC_ORIGIN)}
-export function capabilities(env){return {oauth:Object.fromEntries(Object.keys(providers).map(p=>[p,configured(env,p)])),otp:!!(env.TWILIO_ACCOUNT_SID&&env.TWILIO_AUTH_TOKEN&&env.TWILIO_VERIFY_SID),push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_JWK?env.VAPID_PUBLIC_KEY:null,live:!!env.LIVE}}
+export function capabilities(env){return {oauth:Object.fromEntries(Object.keys(providers).map(p=>[p,configured(env,p)])),otp:false,push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_JWK?env.VAPID_PUBLIC_KEY:null,live:!!env.LIVE}}
 export async function oauthURL(env,p,state,verifier,nonce){
  const conf=providers[p],redirect_uri=env.PUBLIC_ORIGIN+'/api/oauth/'+p+'/callback',q=new URLSearchParams({client_id:env[p.toUpperCase()+'_CLIENT_ID'],redirect_uri,response_type:'code',scope:conf.scope,state});
  if(p!=='facebook')q.set('nonce',nonce);
@@ -24,7 +24,7 @@ async function validateJWT(token,conf,client,nonce){
  const keys=await jsonFetch(conf.keys),jwk=keys.keys.find(k=>k.kid===h.kid&&k.kty==='RSA');if(!jwk)throw new Error('Unknown identity key');
  const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
  const now=Math.floor(Date.now()/1000);
- if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(c),enc.encode(a+'.'+b))||!conf.issuer.includes(p.iss)||p.aud!==client||!Number.isFinite(p.exp)||p.exp<=now||p.iat>now+120||p.nonce!==nonce||typeof p.sub!=='string')throw new Error('Identity validation failed');
+ if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(c),enc.encode(a+'.'+b))||!conf.issuer.includes(p.iss)||p.aud!==client||!Number.isFinite(p.exp)||p.exp<=now||!Number.isFinite(p.iat)||p.iat>now+120||p.nonce!==nonce||typeof p.sub!=='string'||!p.sub||p.sub.length>255)throw new Error('Identity validation failed');
  return p;
 }
 export async function exchangeOAuth(env,p,code,verifier,nonce,appleUser){
@@ -35,7 +35,7 @@ export async function exchangeOAuth(env,p,code,verifier,nonce,appleUser){
  if(p==='facebook'){
   const verified=await jsonFetch('https://graph.facebook.com/v27.0/debug_token?'+new URLSearchParams({input_token:token.access_token,access_token:client+'|'+secret}));
   if(!verified.data?.is_valid||String(verified.data.app_id)!==client||!verified.data.user_id)throw new Error('Invalid Facebook token');
-  const me=await jsonFetch('https://graph.facebook.com/v27.0/me?fields=id,name,email',{headers:{Authorization:'Bearer '+token.access_token}});
+  const me=await jsonFetch('https://graph.facebook.com/v27.0/me?fields=id,name',{headers:{Authorization:'Bearer '+token.access_token}});
   if(String(me.id)!==String(verified.data.user_id))throw new Error('Facebook subject mismatch');
   return {subject:String(me.id),name:me.name||'عضوة جديدة',email:null};
  }
@@ -43,12 +43,6 @@ export async function exchangeOAuth(env,p,code,verifier,nonce,appleUser){
  let name=claims.name;
  if(p==='apple'&&appleUser){try{const v=JSON.parse(appleUser);name=[v.name?.firstName,v.name?.lastName].filter(Boolean).join(' ')}catch{}}
  return {subject:claims.sub,name:name||'عضوة جديدة',email:claims.email_verified===true||claims.email_verified==='true'?claims.email:null};
-}
-export async function verifySMS(env,phone,code){
- if(!capabilities(env).otp)return false;
- const endpoint=code?'VerificationCheck':'Verifications',b=new URLSearchParams({To:'+962'+phone.slice(1),...(code?{Code:code}:{Channel:'sms'})});
- const result=await jsonFetch('https://verify.twilio.com/v2/Services/'+encodeURIComponent(env.TWILIO_VERIFY_SID)+'/'+endpoint,{method:'POST',headers:{Authorization:'Basic '+Buffer.from(env.TWILIO_ACCOUNT_SID+':'+env.TWILIO_AUTH_TOKEN).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:b});
- return code?result.status==='approved':result.status==='pending';
 }
 // Live socket signals contain no personal data or message bodies; the Worker rechecks access on data requests.
 export class LiveInbox{

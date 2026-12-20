@@ -10,6 +10,10 @@ backups/
 *.key
 *.rar
 *.zip
+*.p8
+*.p12
+client_secret*.json
+service-account*.json
 
 # Cloudflare generated/local configuration
 cloudflare/assets.mjs
