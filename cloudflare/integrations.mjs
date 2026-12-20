@@ -24,17 +24,46 @@ class OAuthExchangeError extends Error{
 export function oauthFailureReference(error){
  return error instanceof OAuthExchangeError && /^[A-Z0-9_-]{3,48}$/.test(error.reference)?error.reference:'OAUTH-UNEXPECTED';
 }
+function networkCategory(error){
+ const name=String(error?.name||''),message=String(error?.message||'').toLowerCase();
+ if(name==='AbortError'||name==='TimeoutError'||/timeout|timed out|aborted/.test(message))return 'TIMEOUT';
+ if(/blocked|not allowed|not permitted|denied|allowlist|egress|network policy|forbidden/.test(message))return 'BLOCKED';
+ if(/enotfound|eai_again|dns|name resolution/.test(message))return 'DNS';
+ if(/certificate|tls|ssl/.test(message))return 'TLS';
+ if(/not a function|is not defined|not supported|unsupported|not implemented/.test(message))return 'RUNTIME';
+ if(/connection reset|econnreset|econnrefused|connection refused/.test(message))return 'CONNECTION';
+ return 'NETWORK';
+}
 async function oauthFetch(url,options,stage){
- let response;
- try{response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)})}
- catch{throw new OAuthExchangeError(stage+'-NETWORK')}
+ let response,controller,timer;
+ try{
+  controller=new AbortController();
+  timer=setTimeout(()=>controller.abort(),15000);
+  response=await fetch(url,{...options,redirect:'manual',signal:controller.signal});
+ }catch(error){throw new OAuthExchangeError(stage+'-'+networkCategory(error))}
+ finally{if(timer!==undefined)clearTimeout(timer)}
+ // Never forward client credentials to a redirect target.
+ if(response.status>=300&&response.status<400)throw new OAuthExchangeError(stage+'-REDIRECT');
  let body;
- try{body=await response.json()}catch{throw new OAuthExchangeError(stage+'-RESPONSE')}
+ try{body=await response.json()}catch{throw new OAuthExchangeError(stage+'-HTTP_'+response.status)}
  if(!response.ok){
   const reported=typeof body?.error==='string'&&SAFE_OAUTH_CODES.has(body.error)?body.error.toUpperCase():'HTTP_'+response.status;
   throw new OAuthExchangeError(stage+'-'+reported);
  }
  return body;
+}
+// Admin-only connectivity check: no real auth code, account or token is used.
+// Keep all provider error messages and credentials out of the returned result.
+export async function googleConnectivity(env){
+ if(!configured(env,'google'))return {configured:false};
+ async function probe(fn){try{await fn();return 'REACHED'}catch(e){return oauthFailureReference(e)}}
+ const conf=providers.google;
+ const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,code:'invalid-connectivity-test-code',redirect_uri:env.PUBLIC_ORIGIN+'/api/oauth/google/callback',grant_type:'authorization_code',code_verifier:random()});
+ const [token,keys]=await Promise.all([
+  probe(()=>oauthFetch(conf.token,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:params.toString()},'OAUTH-TOKEN')),
+  probe(()=>oauthFetch(conf.keys,{},'OAUTH-KEYS'))
+ ]);
+ return {configured:true,token,keys};
 }
 
 async function validateJWT(token,conf,client,nonce){
