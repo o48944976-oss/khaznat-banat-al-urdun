@@ -1,3 +1,9 @@
+# WESAM FASHION — Jordan Girls’ Closet (v3)
+
+**النسخة الحالية المنشورة على Cloudflare:** [الموقع](https://khaznat-banat-al-urdun.khazna-banat-jo.workers.dev). للتطوير في Cursor شغّل `npm run dev:wesam` مع Node.js 24 وافتح http://localhost:3004. الوثائق والإعدادات والترحيل الآمن في [cloudflare/README.md](cloudflare/README.md). الأقسام القديمة أدناه تخص نسخة Node/SQLite v2 فقط. لا يحتوي المستودع على بيانات الإنتاج أو الأسرار.
+
+---
+
 # ملاحظة مهمة حول نسخة GitHub
 
 هذه نسخة الشيفرة فقط. لأسباب تتعلق بالخصوصية، لا تتضمن قاعدة بيانات المستخدمين القديمة أو الصور أو الرسائل أو النسخ الاحتياطية. عند التشغيل الأول تُنشأ قاعدة SQLite فارغة تلقائياً.

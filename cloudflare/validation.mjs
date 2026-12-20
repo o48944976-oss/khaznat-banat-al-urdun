@@ -3,10 +3,11 @@ class HttpError extends Error{constructor(status,message){super(message);this.st
 function fail(status,message){throw new HttpError(status,message)}
 function str(value,label,min,max){if(typeof value!=='string'||value.trim().length<min||value.trim().length>max)fail(400,label+' غير صالح ('+min+'–'+max+' حرف)');return value.trim()}
 function id(x){const n=Number(x);if(!Number.isSafeInteger(n)||n<1)fail(400,'معرف غير صالح');return n}
-function phone(x){let v=str(x,'رقم الهاتف',10,16).replace(/[\s-]/g,'');if(v.startsWith('+962'))v='0'+v.slice(4);if(!/^07\d{8}$/.test(v))fail(400,'أدخل رقم هاتف أردني من 10 أرقام يبدأ بـ 07');return v}
+function phone(x){let v=str(x,'رقم الهاتف',10,20).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[\s()-]/g,'');if(v.startsWith('00962'))v='0'+v.slice(5);else if(v.startsWith('+962'))v='0'+v.slice(4);else if(v.startsWith('962'))v='0'+v.slice(3);if(!/^07\d{8}$/.test(v))fail(400,'أدخل رقم هاتف أردني من 10 أرقام يبدأ بـ 07');return v}
+function jordanPhone(x){const v=phone(x);if(!/^07[789]\d{7}$/.test(v))fail(400,'أدخل رقم موبايل أردني يبدأ بـ 077 أو 078 أو 079');return v}
 function email(x){if(!x)return null;const v=str(x,'البريد الإلكتروني',3,254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))fail(400,'البريد الإلكتروني غير صالح');return v}
 function password(x){if(typeof x!=='string'||x.length<10||x.length>128)fail(400,'كلمة المرور يجب أن تكون من 10 إلى 128 حرفاً');return x}
-const categories=['فساتين','بلوزات وقمصان','بناطيل وتنانير','جاكيتات ومعاطف','أحذية','حقائب وإكسسوارات','ملابس أطفال','أخرى'];
+const categories=['فساتين','بلوزات وقمصان','بناطيل وتنانير','جاكيتات ومعاطف','أحذية','حقائب وإكسسوارات','ملابس أطفال','عطور','عبايات وجلابيب','أخرى'];
 const conditions=['جديدة','شبه جديدة','جيدة','مستعملة'];
 function reasonable(w,h){return w>0&&h>0&&w<=10000&&h<=10000&&w*h<=40000000}
 function imageMime(buf){
@@ -47,10 +48,10 @@ function images(input,required=true){
  return {mime,content:b};
  });
 }
-function listing(b){
+function listing(b,allowed=categories){
  const price=String(b.price??'');
  if(!/^\d{1,6}(\.\d{1,3})?$/.test(price)||Number(price)>100000)fail(400,'أدخل سعراً صالحاً بالدينار');
- if(!categories.includes(b.category)||!conditions.includes(b.condition))fail(400,'اختاري القسم وحالة القطعة');
+ if(!allowed.includes(b.category)||!conditions.includes(b.condition))fail(400,'اختاري القسم وحالة القطعة');
  return [str(b.title,'العنوان',2,90),str(b.description??'','الوصف',0,1500),Math.round(Number(price)*1000),str(b.location,'المدينة',2,80),b.category,str(b.size??'','المقاس',0,40),b.condition];
 }
-export const validation={HttpError,fail,str,id,phone,email,password,categories,conditions,imageMime,images,listing};
+export const validation={HttpError,fail,str,id,phone,jordanPhone,email,password,categories,conditions,imageMime,images,listing};

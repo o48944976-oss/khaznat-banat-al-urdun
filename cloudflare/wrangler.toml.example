@@ -11,3 +11,14 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 [triggers]
 crons = ["0 3 * * *"]
+
+[vars]
+PUBLIC_ORIGIN = "https://REPLACE_WITH_YOUR_WORKER_DOMAIN"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveInbox"
+
+[[migrations]]
+tag = "v3-live"
+new_sqlite_classes = ["LiveInbox"]

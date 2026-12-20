@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="theme-color" content="#f4eee5">
+ <title>WESAM FASHION | Jordan Girls’ Closet</title>
+ <meta name="description" content="خزانة بنات الأردن — اكتشفي الأزياء وبيعي قطعك من خزانتك.">
+ <link rel="manifest" href="/manifest.webmanifest">
+ <link rel="stylesheet" href="/styles.css">
+ <script src="/app.js" defer></script>
+</head>
+<body>
+ <header class="topbar">
+  <a href="#home" class="brand"><span class="brandmark" aria-hidden="true">WF</span><span class="brand-name" dir="ltr">WESAM <strong>FASHION</strong><small>Jordan Girls’ Closet</small></span></a>
+  <form id="quickSearch" class="top-search"><span aria-hidden="true">⌕</span><input name="q" aria-label="ابحثي عن قطعة" placeholder="ابحثي عن فستان، جاكيت، حقيبة..."><button>بحث</button></form>
+  <div class="top-actions"><button class="plain notification-button" data-action="go" data-page="notifications" aria-label="الإشعارات">♢ <span>التنبيهات</span><i id="noticeTop" class="count" hidden></i></button><button class="plain" data-action="go" data-page="chat" id="topChat" aria-label="المحادثات">♧ <span>الرسائل</span><i id="unreadTop" class="count" hidden></i></button><button class="btn primary" data-action="go" data-page="new">＋ أضيفي قطعة</button><button id="accountButton" class="btn outline" data-action="account">دخول</button></div>
+ </header>
+ <div class="layout">
+  <aside class="sidebar">
+   <div class="side-label">القائمة</div>
+   <nav id="nav">
+    <button data-action="go" data-page="home" class="selected"><span>⌂</span> السوق</button>
+    <button data-action="go" data-page="favorites"><span>♡</span> المفضلة</button>
+    <button data-action="go" data-page="bag"><span>▣</span> حقيبتي</button>
+    <button data-action="go" data-page="following"><span>☆</span> المتابعات</button>
+    <button data-action="go" data-page="alerts"><span>⌕</span> التنبيهات والبحوث</button>
+    <button data-action="go" data-page="chat"><span>▤</span> المحادثات <i id="unreadSide" class="count" hidden></i></button>
+    <button data-action="go" data-page="mine"><span>♙</span> إعلاناتي</button>
+    <button data-action="go" data-page="new"><span>＋</span> إضافة إعلان</button>
+    <button data-action="go" data-page="account"><span>◉</span> حسابي</button>
+    <button data-action="go" data-page="support"><span>?</span> المساعدة والإبلاغ</button>
+    <button data-action="go" data-page="admin" id="adminNav" hidden><span>⚙</span> لوحة الإدارة</button>
+   </nav>
+   <div class="side-bottom"><div class="mini-brand" dir="ltr">WESAM FASHION</div><p>كل قطعة تستحق بداية جديدة.</p><small>الأردن · جميع الأسعار بالدينار</small></div>
+  </aside>
+  <main id="main" tabindex="-1"><div class="loading">جارٍ تحميل السوق…</div></main>
+ </div>
+ <dialog id="modal"><div id="modalContent"></div></dialog>
+ <div id="toast" class="toast" role="status" aria-live="polite"></div>
+ <footer class="site-footer"><span dir="ltr">WESAM FASHION · Jordan Girls’ Closet</span><button data-action="policy" class="plain">الخصوصية والسلامة</button></footer>
+ <noscript>يحتاج الموقع إلى تفعيل JavaScript.</noscript>
+</body>
+</html>

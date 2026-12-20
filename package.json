@@ -12,6 +12,8 @@
     "admin": "node scripts/admin.js",
     "migrate": "node scripts/migrate.js",
     "test": "node --test tests/*.test.js",
-    "backup": "node scripts/backup.js"
+    "backup": "node scripts/backup.js",
+    "dev:wesam": "node cloudflare/dev.mjs",
+    "test:wesam": "node cloudflare/build.mjs && node cloudflare/smoke-test.mjs"
   }
 }
