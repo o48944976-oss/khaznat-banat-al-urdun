@@ -1,7 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {ASSETS} from './assets.mjs';
 import {validation as V} from './validation.mjs';
-import {capabilities,configured,oauthURL,exchangeOAuth,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
+import {capabilities,configured,oauthURL,exchangeOAuth,oauthFailureReference,random,sha,signal,validPushEndpoint,sendPush,LiveInbox} from './integrations.mjs';
 export {LiveInbox};
 const {fail,str,id}=V;
 const ORDERED_IMAGES='SELECT x.id FROM item_images x LEFT JOIN market_item_image_order o ON o.image_id=x.id WHERE x.item_id=i.id ORDER BY o.position IS NULL,COALESCE(o.position,x.position)';
@@ -165,7 +165,12 @@ async function handle(req,env,ctx){
     if(!state||state!==savedCookie||!code||code.length>4096)fail(400,'تعذر التحقق من جلسة الدخول؛ حاولي مجدداً');
     const saved=await get('DELETE FROM market_oauth_states WHERE hash=? AND provider=? AND expires>? RETURNING verifier,nonce',await sha(state),provider,Date.now());
     if(!saved)fail(400,'انتهت جلسة التحقق');
-    let person;try{person=await exchangeOAuth(env,provider,code,saved.verifier,saved.nonce,params.get('user'))}catch{fail(502,'تعذر إكمال الدخول من الخدمة الخارجية')}
+    let person;try{person=await exchangeOAuth(env,provider,code,saved.verifier,saved.nonce,params.get('user'))}catch(error){
+     const reference=oauthFailureReference(error);
+     // Only a fixed diagnostic category is returned; never expose provider payloads or credentials.
+     const page='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>تعذر تسجيل الدخول | WESAM FASHION</title><link rel="stylesheet" href="/styles.css"></head><body><main class="panel"><h1>تعذر إكمال تسجيل الدخول</h1><p>لم يتم تسجيل الدخول. يمكنك العودة إلى الموقع والمحاولة مرة أخرى أو استخدام رقم الهاتف.</p><p>رمز المشكلة: <bdi>'+reference+'</bdi></p><p><a href="/" class="btn primary">العودة إلى WESAM FASHION</a></p></main></body></html>';
+     return new Response(page,{status:502,headers:{...security,'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Set-Cookie':'khazna_oauth=; Path=/api/oauth/; HttpOnly; Secure; SameSite=None; Max-Age=0'}});
+    }
     let row=await get('SELECT u.* FROM market_identities x JOIN users u ON u.id=x.user_id WHERE x.provider=? AND x.subject=?',provider,person.subject);
     if(!row){
      // Never merge with a pre-existing account based on an email address.
