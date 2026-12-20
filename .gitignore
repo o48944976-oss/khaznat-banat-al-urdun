@@ -10,3 +10,8 @@ backups/
 *.key
 *.rar
 *.zip
+
+# Cloudflare generated/local configuration
+cloudflare/assets.mjs
+cloudflare/wrangler.toml
+.wrangler/
