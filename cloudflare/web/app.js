@@ -21,15 +21,40 @@ async function api(path,method='GET',data){
  return payload;
 }
 function updateNav(){
- $('accountButton').textContent=state.user?state.user.name.slice(0,15):'دخول';
- $('adminNav').hidden=state.user?.role!=='admin'&&!state.user?.moderator;
- for(const b of $('nav').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.page===state.page);
+ const accountPages=['account','favorites','bag','following','alerts','mine','admin','support','notifications'];
+ const selected=accountPages.includes(state.page)?'account':state.page;
+ for(const button of $('appNav').querySelectorAll('button')){
+  if(button.dataset.page===selected)button.setAttribute('aria-current','page');
+  else button.removeAttribute('aria-current');
+ }
+
+
  if(!state.user){updateUnread(0);updateNotices(0)}
 }
 function updateNotices(n){const el=$('noticeTop');el.hidden=!n;el.textContent=n>99?'99+':n}
-function updateUnread(n){for(const el of [$('unreadTop'),$('unreadSide')]){el.hidden=!n;el.textContent=n>99?'99+':n}}
+function updateUnread(n){const el=$('unreadTop');el.hidden=!n;el.textContent=n>99?'99+':n}
 function setModal(html){modalContent.innerHTML='<div class="modal-inner"><button class="modal-close" data-action="close" aria-label="إغلاق">×</button>'+html+'</div>';if(!modal.open)modal.showModal()}
 function closeModal(){if(modal.open)modal.close();modalContent.replaceChildren()}
+function dismissDetail(){
+ if(history.state?.item)history.back();
+ else closeModal();
+}
+window.addEventListener('popstate',async event=>{
+ const route=event.state;
+ if(!route?.market)return;
+ closeModal();
+ const previousFilters=JSON.stringify([filterParams(),state.pageNo]);
+ if(route.page==='search')restoreSearch(new URLSearchParams(location.search));
+ if(route.page==='home'&&state.page!=='home')restoreSearch(new URLSearchParams());
+ const filtersChanged=route.page==='search'&&previousFilters!==JSON.stringify([filterParams(),state.pageNo]);
+ if(state.page!==route.page||filtersChanged||(route.page==='chat'&&state.threadId!==route.key)||(route.page==='seller'&&state.sellerId!==route.key)){
+  await go(route.page,route.key,{readHistory:true});
+ }
+ if(route.item)await openDetail(route.item,false).catch(e=>toast(errMsg(e),true));
+});
+modal.addEventListener('cancel',event=>{
+ if(history.state?.item){event.preventDefault();dismissDetail()}
+});
 function field(label,name,value='',type='text',extra=''){return '<div class="field"><label for="f-'+name+'">'+esc(label)+'</label><input id="f-'+name+'" name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></div>'}
 function select(label,name,options,value){return '<div class="field"><label for="f-'+name+'">'+esc(label)+'</label><select id="f-'+name+'" name="'+name+'" required>'+options.map(o=>'<option '+(o===value?'selected':'')+'>'+esc(o)+'</option>').join('')+'</select></div>'}
 function textarea(label,name,value='',extra=''){return '<div class="field full"><label for="f-'+name+'">'+esc(label)+'</label><textarea id="f-'+name+'" name="'+name+'" '+extra+'>'+esc(value)+'</textarea></div>'}
@@ -54,14 +79,30 @@ async function syncSaved(){
  const [fav,bag]=await Promise.all([api('/favorites'),api('/bag')]);
  if(state.user?.id===userId){state.favorites=new Set(fav.map(x=>x.id));state.bag=new Set(bag.map(x=>x.id))}
 }
-async function go(page,thread=null){
- if(!['home','seller'].includes(page)&&!state.user){requireLogin(()=>go(page,thread));return}
+function recordRoute(page,key,replace){
+ const url=new URL(location.pathname,location.origin);
+ if(page==='seller'&&key)url.searchParams.set('seller',key);
+ else if(page==='chat'&&key)url.searchParams.set('chat',key);
+ else if(page!=='home')url.searchParams.set('page',page);
+ if(page==='search'){
+  for(const key of filterKeys)if(state[key])url.searchParams.set(key,state[key]);
+  if(state.pageNo>1)url.searchParams.set('p',state.pageNo);
+ }
+ const route={market:true,page,key};
+ if(replace||history.state?.item)history.replaceState(route,'',url);
+ else if(location.pathname+location.search!==url.pathname+url.search)history.pushState(route,'',url);
+ else if(!history.state?.market)history.replaceState(route,'',url);
+}
+async function go(page,thread=null,{readHistory=false,replace=false}={}){
+ if(!Object.hasOwn(pageNames,page)&&!['home','search'].includes(page))page='home';
+ if(!['home','search','seller'].includes(page)&&!state.user){requireLogin(()=>go(page,thread));return}
  if(page==='admin'&&state.user.role!=='admin'&&!state.user.moderator){toast('هذه الصفحة للإدارة فقط',true);return}
+ if(!readHistory)recordRoute(page,thread,replace);
  state.page=page;state.view++;state.threadId=page==='chat'?thread:null;if(page==='seller')state.sellerId=thread||state.sellerId;state.threadSignature=null;state.older=[];state.olderHasMore=false;state.threads=[];
  updateNav();closeModal();window.scrollTo({top:0});
  const view=state.view;main.innerHTML='<div class="loading">جارٍ التحميل…</div>';
  try{
-  if(page==='home')await renderHome(view);
+  if(['home','search'].includes(page))await renderHome(view);
   else if(['favorites','bag','mine'].includes(page))await renderCollection(page,view);
   else if(page==='new')renderListingForm();
   else if(page==='chat')await renderChat(view,thread);
@@ -85,6 +126,11 @@ function card(i,context){
  return '<article class="item-card"><div class="photo-wrap"><button class="item-photo" data-action="detail" data-id="'+i.id+'">'+photo+'</button><span class="status-tag">'+esc(status)+'</span>'+(context==='mine'?'':'<button aria-label="المفضلة" aria-pressed="'+saved+'" class="favorite-icon '+(saved?'saved':'')+'" data-action="favorite" data-id="'+i.id+'">'+(saved?'♥':'♡')+'</button>')+'</div><div class="card-body"><div class="card-meta"><span>'+esc(i.category)+'</span><span>'+esc(i.size||'')+'</span></div><button class="card-title" data-action="detail" data-id="'+i.id+'">'+esc(i.title)+'</button><div class="card-price">'+money(i.price)+' <small>د.أ</small></div><p class="card-location">⌖ '+esc(i.location||'الأردن')+' · '+ (own?'إعلانك':'<button class="card-seller" data-action="seller" data-id="'+i.user_id+'">'+esc(i.seller_name)+(i.seller_verified?' ✓':'')+'</button>')+'</p><small>◉ '+Number(i.views||0)+' مشاهدة</small>'+(i.review_note&&context==='mine'?'<p class="form-note">'+esc(i.review_note)+'</p>':'')+'<div class="card-actions">'+buttons+'</div></div></article>';
 }
 const filterKeys=['q','category','location','governorate','sort','size','condition','brand','color','neighborhood','min_price','max_price','delivery','verified'];
+function restoreSearch(params){
+ for(const key of filterKeys)state[key]=params.get(key)??'';
+ const page=Number(params.get('p')||1);
+ state.pageNo=Number.isSafeInteger(page)&&page>0?Math.min(page,100000):1;
+}
 function filterParams(){return Object.fromEntries(filterKeys.map(k=>[k,state[k]||'']))}
 function options(opts,value,placeholder){return '<option value="">'+esc(placeholder)+'</option>'+opts.map(o=>'<option '+(o===value?'selected':'')+'>'+esc(o)+'</option>').join('')}
 function regionOptions(selected){
@@ -105,8 +151,13 @@ function photoTile(id,item,position){
 }
 async function renderHome(view){
  const params=new URLSearchParams({...filterParams(),page:state.pageNo}),data=await api('/items?'+params);if(state.view!==view)return;
- const pages=Math.max(1,Math.ceil(data.total/24));if(state.pageNo>pages){state.pageNo=pages;return go('home')}
- main.innerHTML='<section class="hero hero-fashion"><div class="hero-content"><span class="hero-kicker">A NEW LIFE FOR EVERY PIECE</span><div class="hero-index" dir="ltr">WESAM FASHION<span>Jordan Girls’ Closet</span></div><h1>أناقتك، بطريقتك.</h1><p>اكتشفي قطعاً مميزة من خزائن بنات الأردن، وامنحي قطعك المفضلة حياة جديدة.</p><button class="btn" data-action="go" data-page="new">أضيفي قطعتك ＋</button></div><figure class="hero-art"><img src="/fashion-banner.webp" fetchpriority="high" decoding="async" alt="WESAM FASHION — Jordan Girls’ Closet"></figure></section><div class="section-head"><h2>تسوقي حسب القسم</h2></div><div class="categories">'+['',...config.categoryTree.filter(c=>!c.parent_name||c.parent_name===state.category||config.categoryTree.find(r=>r.name===state.category)?.parent_name===c.parent_name).map(c=>c.name)].map(c=>'<button class="chip '+(state.category===c?'active':'')+'" data-action="category" data-value="'+esc(c)+'">'+esc(c||'كل القطع')+'</button>').join('')+'</div><div class="section-head"><h2>أحدث القطع</h2><small>'+data.total+' إعلان متاح</small></div><form class="filters" id="filterForm"><div class="filter-row"><input name="q" aria-label="بحث" value="'+esc(state.q)+'" placeholder="اسم القطعة أو الماركة"><select name="governorate" aria-label="المحافظة">'+regionOptions({code:state.governorate})+'</select><input name="location" aria-label="المدينة" value="'+esc(state.location)+'" placeholder="المدينة"><select name="sort" aria-label="الترتيب"><option value="">الأحدث / المميزة</option><option value="cheap" '+(state.sort==='cheap'?'selected':'')+'>الأقل سعراً</option><option value="expensive" '+(state.sort==='expensive'?'selected':'')+'>الأعلى سعراً</option><option value="popular" '+(state.sort==='popular'?'selected':'')+'>الأكثر مشاهدة</option></select><button class="btn primary">فلترة</button></div><details class="advanced" '+(filterKeys.slice(5).some(k=>state[k])?'open':'')+'><summary>فلاتر متقدمة</summary><div class="filter-row"><input name="size" value="'+esc(state.size)+'" placeholder="المقاس"><select name="condition" aria-label="الحالة">'+options(conditions,state.condition,'كل الحالات')+'</select><input name="brand" value="'+esc(state.brand)+'" placeholder="الماركة"><input name="color" value="'+esc(state.color)+'" placeholder="اللون"><input name="neighborhood" value="'+esc(state.neighborhood)+'" placeholder="الحي"><input name="min_price" type="number" min="0" max="100000" step="0.001" value="'+esc(state.min_price)+'" placeholder="من سعر"><input name="max_price" type="number" min="0" max="100000" step="0.001" value="'+esc(state.max_price)+'" placeholder="إلى سعر"><label class="checkrow"><input type="checkbox" name="delivery" value="1" '+(state.delivery?'checked':'')+'> توصيل</label><label class="checkrow"><input type="checkbox" name="verified" value="1" '+(state.verified?'checked':'')+'> حساب موثّق</label><button type="button" class="btn outline" data-action="save-search">حفظ البحث 🔔</button><button type="button" class="btn outline" data-action="clear-filters">مسح الفلاتر</button></div></details></form><div class="item-grid">'+(data.items.length?data.items.map(x=>card(x,'home')).join(''):empty('لا توجد قطع مطابقة','جربي البحث بقسم آخر أو تغيير الفلاتر.'))+'</div>'+(pages>1?'<div class="pager"><button class="btn outline" data-action="page-next" data-value="-1" '+(state.pageNo===1?'disabled':'')+'>السابق</button><small>'+state.pageNo+' / '+pages+'</small><button class="btn outline" data-action="page-next" data-value="1" '+(state.pageNo===pages?'disabled':'')+'>التالي</button></div>':'');
+ const pages=Math.max(1,Math.ceil(data.total/24));if(state.pageNo>pages){state.pageNo=pages;return go(state.page)}
+ const search=state.page==='search';
+ const hero='<section class="hero hero-fashion"><div class="hero-content"><span class="hero-kicker">A NEW LIFE FOR EVERY PIECE</span><div class="hero-index" dir="ltr">WESAM FASHION<span>Jordan Girls’ Closet</span></div><h1>أناقتك، بطريقتك.</h1><p>اكتشفي قطعاً مميزة من خزائن بنات الأردن، وامنحي قطعك المفضلة حياة جديدة.</p><button class="btn" data-action="go" data-page="new">أضيفي قطعتك ＋</button></div><figure class="hero-art"><img src="/fashion-banner.webp" fetchpriority="high" decoding="async" alt="WESAM FASHION — Jordan Girls’ Closet"></figure></section>';
+ const sections='<div class="section-head"><h2>تسوقي حسب القسم</h2></div><div class="categories">'+['',...config.categoryTree.filter(c=>!c.parent_name||c.parent_name===state.category||config.categoryTree.find(r=>r.name===state.category)?.parent_name===c.parent_name).map(c=>c.name)].map(c=>'<button class="chip '+(state.category===c?'active':'')+'" data-action="category" data-value="'+esc(c)+'">'+esc(c||'كل القطع')+'</button>').join('')+'</div>';
+ const filters='<form class="filters" id="filterForm"><div class="filter-row"><input name="q" aria-label="بحث" value="'+esc(state.q)+'" placeholder="اسم القطعة أو الماركة"><select name="governorate" aria-label="المحافظة">'+regionOptions({code:state.governorate})+'</select><input name="location" aria-label="المدينة" value="'+esc(state.location)+'" placeholder="المدينة"><select name="sort" aria-label="الترتيب"><option value="">الأحدث / المميزة</option><option value="cheap" '+(state.sort==='cheap'?'selected':'')+'>الأقل سعراً</option><option value="expensive" '+(state.sort==='expensive'?'selected':'')+'>الأعلى سعراً</option><option value="popular" '+(state.sort==='popular'?'selected':'')+'>الأكثر مشاهدة</option></select><button class="btn primary">فلترة</button></div><details class="advanced" '+(filterKeys.slice(5).some(k=>state[k])?'open':'')+'><summary>فلاتر متقدمة</summary><div class="filter-row"><input name="size" value="'+esc(state.size)+'" placeholder="المقاس"><select name="condition" aria-label="الحالة">'+options(conditions,state.condition,'كل الحالات')+'</select><input name="brand" value="'+esc(state.brand)+'" placeholder="الماركة"><input name="color" value="'+esc(state.color)+'" placeholder="اللون"><input name="neighborhood" value="'+esc(state.neighborhood)+'" placeholder="الحي"><input name="min_price" type="number" min="0" max="100000" step="0.001" value="'+esc(state.min_price)+'" placeholder="من سعر"><input name="max_price" type="number" min="0" max="100000" step="0.001" value="'+esc(state.max_price)+'" placeholder="إلى سعر"><label class="checkrow"><input type="checkbox" name="delivery" value="1" '+(state.delivery?'checked':'')+'> توصيل</label><label class="checkrow"><input type="checkbox" name="verified" value="1" '+(state.verified?'checked':'')+'> حساب موثّق</label><button type="button" class="btn outline" data-action="save-search">حفظ البحث 🔔</button><button type="button" class="btn outline" data-action="clear-filters">مسح الفلاتر</button></div></details></form>';
+ main.innerHTML=(search?head('البحث')+filters+sections:hero+sections)+
+  '<div class="section-head"><h2>'+(search?'نتائج البحث':'أحدث القطع')+'</h2><small>'+data.total+' إعلان متاح</small></div><div class="item-grid">'+(data.items.length?data.items.map(x=>card(x,'home')).join(''):empty('لا توجد قطع مطابقة','جربي البحث بقسم آخر أو تغيير الفلاتر.'))+'</div>'+(pages>1?'<div class="pager"><button class="btn outline" data-action="page-next" data-value="-1" '+(state.pageNo===1?'disabled':'')+'>السابق</button><small>'+state.pageNo+' / '+pages+'</small><button class="btn outline" data-action="page-next" data-value="1" '+(state.pageNo===pages?'disabled':'')+'>التالي</button></div>':'');
 }
 async function renderCollection(page,view){
  const items=await api(page==='mine'?'/my-items':'/'+page);if(state.view!==view)return;
@@ -120,14 +171,24 @@ function renderListingForm(item=null){
  const check=(name,label,checked)=>'<label class="checkrow"><input type="checkbox" name="'+name+'" value="1" '+(checked?'checked':'')+'> '+label+'</label>';
  main.innerHTML=head(edit?'تعديل الإعلان':'أضيفي قطعة من خزانتك',config.review_required?'الإعلانات الجديدة تمرّ بمراجعة الإدارة قبل ظهورها.':'اكتبي التفاصيل وأضيفي صوراً واضحة.')+'<form id="listingForm" class="panel" data-id="'+(item?.id||0)+'"><div class="form-grid">'+field('عنوان القطعة','title',item?.title,'text','required minlength="2" maxlength="90" placeholder="مثال: فستان سهرة أخضر"')+select('القسم','category',[...new Set([...categories,item?.category].filter(Boolean))],item?.category||'أخرى')+field('السعر (د.أ)','price',item?.price,'number','required min="0" max="100000" step="0.001"')+'<div class="field"><label for="governorate">المحافظة</label><select id="governorate" name="governorate" '+(!edit?'required':'')+'>'+regionOptions(item?.governorate).replace('كل المحافظات','اختاري المحافظة')+'</select></div>'+field('المدينة','location',item?.location||state.user.location,'text','required maxlength="80" placeholder="مثال: عمّان" list="listingCities"')+'<datalist id="listingCities">'+cityOptions(item?.governorate?.code)+'</datalist>'+field('الحي','neighborhood',item?.neighborhood,'text','maxlength="80"')+field('المقاس','size',item?.size,'text','maxlength="40" placeholder="S، M، 38…"')+field('الماركة','brand',item?.brand,'text','maxlength="60"')+field('اللون','color',item?.color,'text','maxlength="40"')+select('الحالة','condition',conditions,item?.condition||'جيدة')+'<div class="field">'+check('delivery','التوصيل متوفر',item?.delivery)+check('negotiable','السعر قابل للتفاوض',item?.negotiable)+'</div>'+textarea('الوصف','description',item?.description,'maxlength="1500" placeholder="أي تفاصيل مهمة عن القطعة"')+'<div class="field full"><label>صور القطعة</label><div class="upload-zone"><label for="images">اختاري من 1 إلى 4 صور بأي صيغة يدعمها جهازك</label><small>يتم ضغطها تلقائياً إلى 1 ميغابايت للصورة بدون رفض الحجم الأصلي. '+(edit?'· تضاف الصور الجديدة إلى الصور الحالية، بحد أقصى أربع صور.':'')+'</small><input id="images" type="file" multiple accept="image/*" '+(!edit?'required':'')+'><div class="previews" id="currentPhotos">'+oldPics+'</div><div class="previews" id="previews"></div></div></div></div><div class="form-error" aria-live="polite"></div><div class="form-actions"><button class="btn primary">'+(edit?'حفظ التعديلات':'نشر الإعلان')+'</button><button type="button" class="btn outline" data-action="go" data-page="'+(edit?'mine':'home')+'">إلغاء</button></div></form>';
 }
-async function openDetail(n){
+async function openDetail(n,pushHistory=true){
  const i=await api('/items/'+n);state.items.set(i.id,i);const photos=i.image_ids||[],own=state.user?.id===i.user_id;
+ if(pushHistory&&history.state?.item!==n){
+  const route=history.state?.market?history.state:{market:true,page:state.page,key:state.threadId??state.sellerId??null};
+  const url=new URL(location.href);
+  url.searchParams.set('item',n);
+  if(route.item)history.replaceState({...route,item:n},'',url);
+  else history.pushState({...route,item:n},'',url);
+ }
  if(!own&&i.status==='active'&&i.review==='approved')api('/items/'+n+'/view','POST',{}).catch(()=>{});
  const facts=[i.size&&'المقاس: '+i.size,i.brand&&'الماركة: '+i.brand,i.color&&'اللون: '+i.color,i.neighborhood&&'الحي: '+i.neighborhood,i.delivery?'التوصيل متاح':'التوصيل بالاتفاق',i.negotiable?'قابل للتفاوض':'السعر ثابت'].filter(Boolean);
  setModal('<div class="modal-head"><h2>'+esc(i.title)+'</h2><p class="muted">'+esc(i.category)+' · '+esc(i.condition)+' · '+esc(states[itemStatus(i)])+'</p></div>'+(photos.length?'<img class="detail-image" id="detailImg" src="'+img(photos[0])+'" alt="'+esc(i.title)+'"><div class="thumbs">'+photos.map(x=>'<button data-action="photo" data-id="'+x+'"><img src="'+img(x)+'" alt="عرض الصورة"></button>').join('')+'</div>':'<p class="muted">لا توجد صور</p>')+'<div class="card-price">'+money(i.price)+' <small>د.أ</small></div><p class="muted">'+esc([i.governorate?.name,i.location].filter(Boolean).filter((x,k,list)=>list.indexOf(x)===k).join(' · ')||'الأردن')+' · <button class="card-seller" data-action="seller" data-id="'+i.user_id+'">'+esc(i.seller_name)+(i.seller_verified?' ✓':'')+'</button> · '+Number(i.views||0)+' مشاهدة · '+esc(date(i.created_at))+'</p><p class="muted">'+facts.map(esc).join(' · ')+'</p><p class="detail-text">'+esc(i.description||'لم يضف صاحب الإعلان وصفاً.')+'</p><div class="card-actions">'+((own||state.user?.role==='admin')&&i.status!=='deleted'&&i.status!=='hidden'?action('edit','تعديل إعلاني',i.id)+action('delete','حذف الإعلان',i.id,'btn danger'):i.status==='active'&&i.review==='approved'?action('start-chat','مراسلة البائعة',i.id,'btn primary'):'')+action('share','مشاركة الرابط',i.id)+(!own?action('favorite',state.favorites.has(i.id)?'إزالة من المفضلة':'إضافة للمفضلة',i.id)+action('price-alert','نبّهيني عند انخفاض السعر',i.id)+action('report','الإبلاغ',i.id):'')+'</div><p class="form-note">تأكدي من القطعة قبل الدفع، واتّفقي على اللقاء في مكان عام. لا ترسلي بيانات حساسة أو مبالغ مقدماً.</p>'+(i.similar.length?'<section class="similar-list"><h3>إعلانات مشابهة</h3><div class="item-grid">'+i.similar.map(x=>card(x,'similar')).join('')+'</div></section>':''));
 }
 function renderAccount(){
  const u=state.user;main.innerHTML=head('حسابي','إدارة بياناتك وخصوصيتك.')+'<div class="account-grid"><form class="panel" id="profileForm"><h2>البيانات الشخصية</h2><div class="profile-intro">'+avatar(u)+'<p class="muted">عضوة منذ '+esc(new Date(u.created_at).toLocaleDateString('ar-JO',{month:'long',year:'numeric'}))+'</p></div><div class="form-grid"><div class="field"><label for="profileAvatar">صورة الحساب العامة</label><input id="profileAvatar" type="file" accept="image/*"></div>'+(u.avatar?'<label class="checkrow"><input type="checkbox" name="removeAvatar"> إزالة الصورة الحالية</label>':'')+''+field('الاسم الظاهر','name',u.name,'text','required minlength="2" maxlength="60"')+field('المدينة','location',u.location,'text','maxlength="80"')+textarea('نبذة عن خزانتك','bio',u.bio,'maxlength="300"')+field('رقم الهاتف','phone',u.phone,'tel','disabled')+field('البريد الإلكتروني','email',u.email,'email','disabled')+'</div><p class="form-error"></p><button class="btn primary">حفظ البيانات</button></form><form class="panel" id="passwordForm"><h2>تغيير كلمة المرور</h2><div class="form-grid">'+field('كلمة المرور الحالية','currentPassword','','password','required autocomplete="current-password"')+field('كلمة المرور الجديدة','newPassword','','password','required minlength="10" maxlength="128" autocomplete="new-password"')+'</div><p class="form-error"></p><button class="btn primary">حفظ كلمة المرور</button></form></div><div class="panel recovery-panel"><h3>رمز استعادة الحساب</h3><p class="muted">أنشئي رمزاً احتياطياً واحفظيه في مكان آمن؛ يمكن استخدامه مرة واحدة إذا نسيتِ كلمة المرور.</p><button class="btn outline" data-action="create-recovery">إنشاء رمز استعادة</button></div><div class="form-actions"><button class="btn outline" data-action="seller" data-id="'+u.id+'">عرض خزانتي العامة</button><button class="btn outline" data-action="push-enable">تفعيل إشعارات الهاتف</button><button class="btn outline" data-action="push-disable">إيقاف الإشعارات</button><button class="btn outline" data-action="blocked-list">المحظورون</button><button class="btn outline" data-action="go" data-page="mine">إعلاناتي النشطة والمباعة</button><button class="btn outline" data-action="go" data-page="favorites">المفضلة</button><button class="btn outline" data-action="go" data-page="chat">المحادثات</button><button class="btn outline" data-action="go" data-page="notifications">التنبيهات</button>'+(u.role!=='admin'?'<button class="btn outline" data-action="privacy-request">طلب حذف الحساب</button>':'')+'<button class="btn danger" data-action="logout">تسجيل الخروج</button></div>';if(!u.password_login){$('passwordForm')?.remove();document.querySelector('.recovery-panel')?.remove()}
+ const directory=[['following','المتابعات'],['alerts','البحوث والتنبيهات'],['bag','حقيبتي'],['support','المساعدة والإبلاغ']];
+ if(u.role==='admin'||u.moderator)directory.push(['admin','لوحة الإدارة']);
+ main.insertAdjacentHTML('beforeend','<div class="account-directory">'+directory.map(([page,title])=>'<button data-action="go" data-page="'+page+'">'+title+' <span aria-hidden="true">‹</span></button>').join('')+'<a href="/policies.html">سياسات السوق <span aria-hidden="true">‹</span></a></div>');
 }
 function renderSupport(itemId=null,pairId=null,reportedUser=null){
  const html='<form id="reportForm" data-id="'+(itemId||0)+'" data-pair="'+(pairId||0)+'" data-reported="'+(reportedUser||0)+'" class="'+(itemId?'':'panel')+'"><div class="form-grid">'+field('الموضوع','subject',itemId?'بلاغ عن إعلان':'','text','required minlength="2" maxlength="120"')+textarea('التفاصيل','body','','required minlength="3" maxlength="2000"')+'</div><p class="form-error"></p><button class="btn primary">إرسال للإدارة</button></form>';
@@ -290,7 +351,9 @@ document.addEventListener('click',async e=>{
  b.disabled=true;
  try{
   switch(act){
-   case 'go':await go(b.dataset.page);break;
+   case 'go':
+    if(b.dataset.page==='home')restoreSearch(new URLSearchParams());
+    await go(b.dataset.page);break;
    case 'account':state.user?await go('account'):showAuth();break;
    case 'oauth':if(config.oauth[b.dataset.value])location.assign('/api/oauth/'+b.dataset.value+'/start');break;
    case 'send-otp':{const phone=$('authForm')?.elements.phone?.value;if(!phone)throw new Error('أدخلي رقم الهاتف');await api('/otp/send','POST',{phone});toast('تم إرسال الرمز');break}
@@ -302,8 +365,8 @@ document.addEventListener('click',async e=>{
    case 'share':await shareLink({item:n},state.items.get(n)?.title||'WESAM FASHION');break;
    case 'share-seller':await shareLink({seller:n},'WESAM FASHION — خزانة بائعة');break;
    case 'save-search':if(requireLogin(()=>go('home'))){const f=$('filterForm'),values=f?dataOf(f):filterParams();await api('/searches','POST',{...values,category:state.category,label:values.q||state.category||'بحثي'});toast('تم حفظ البحث')}break;
-   case 'clear-filters':for(const k of filterKeys)state[k]='';state.pageNo=1;await go('home');break;
-   case 'run-search':{const x=state.searches?.find(v=>v.id===n);if(x){for(const k of filterKeys)state[k]='';Object.assign(state,{q:x.q,category:x.category,location:x.location,governorate:x.governorate||'',size:x.size,condition:x.condition,brand:x.brand||'',color:x.color||'',neighborhood:x.neighborhood||'',min_price:x.min_price?String(x.min_price/1000):'',max_price:x.max_price===100000000?'':String(x.max_price/1000),delivery:x.delivery?'1':'',verified:x.verified?'1':'',pageNo:1});await go('home')}break}
+   case 'clear-filters':for(const k of filterKeys)state[k]='';state.pageNo=1;await go('search');break;
+   case 'run-search':{const x=state.searches?.find(v=>v.id===n);if(x){for(const k of filterKeys)state[k]='';Object.assign(state,{q:x.q,category:x.category,location:x.location,governorate:x.governorate||'',size:x.size,condition:x.condition,brand:x.brand||'',color:x.color||'',neighborhood:x.neighborhood||'',min_price:x.min_price?String(x.min_price/1000):'',max_price:x.max_price===100000000?'':String(x.max_price/1000),delivery:x.delivery?'1':'',verified:x.verified?'1':'',pageNo:1});await go('search')}break}
    case 'delete-search':await api('/searches/'+n,'DELETE');await go('alerts');break;
    case 'price-alert':if(requireLogin(()=>openDetail(n))){await api('/items/'+n+'/price-alert','PUT');toast('سيصلك تنبيه عند انخفاض السعر')}break;
    case 'remove-price':await api('/items/'+n+'/price-alert','DELETE');await go('alerts');break;
@@ -336,12 +399,12 @@ document.addEventListener('click',async e=>{
    case 'category-admin':await api('/admin/categories','POST',{name:b.dataset.name,active:b.dataset.value==='1'});Object.assign(config,await api('/config'));categories=config.categories;await go('admin');break;
    case 'location-admin':await api('/admin/locations','PUT',{code:b.dataset.code,city:b.dataset.city,active:b.dataset.value==='1'});Object.assign(config,await api('/config'));await go('admin');break;
    case 'policy':policyModal();break;
-   case 'close':closeModal();break;
+   case 'close':dismissDetail();break;
    case 'auth-switch':showAuth(b.dataset.register==='true');break;
    case 'recover':setModal('<div class="modal-head"><h2>استعادة كلمة المرور</h2><p class="muted">استخدمي رمز الاستعادة الذي حفظته من حسابك. إذا لم يكن لديكِ رمز، تحتاجين مراجعة الإدارة للتحقق من هويتك.</p></div><form id="recoverForm"><div class="form-grid">'+field('رقم الهاتف','phone','','tel','required')+field('رمز الاستعادة','code','','text','required minlength="32" maxlength="32" autocomplete="off"')+field('كلمة المرور الجديدة','newPassword','','password','required minlength="10" maxlength="128" autocomplete="new-password"')+'</div><p class="form-error"></p><button class="btn primary">تعيين كلمة المرور</button></form><div class="modal-switch"><button data-action="auth-switch" data-register="false">عودة لتسجيل الدخول</button></div>');break;
    case 'create-recovery':setModal('<div class="modal-head"><h2>إنشاء رمز احتياطي</h2><p class="muted">الرمز الجديد يلغي أي رمز سابق. أدخلي كلمة المرور لتأكيد هويتك.</p></div><form id="recoveryCodeForm">'+field('كلمة المرور','password','','password','required autocomplete="current-password"')+'<p class="form-error"></p><button class="btn primary">إنشاء الرمز</button></form>');break;
-   case 'category':state.category=b.dataset.value;state.pageNo=1;await go('home');break;
-   case 'page-next':state.pageNo+=Number(b.dataset.value);await go('home');break;
+   case 'category':state.category=b.dataset.value;state.pageNo=1;await go('search');break;
+   case 'page-next':state.pageNo+=Number(b.dataset.value);await go(state.page);break;
    case 'detail':await openDetail(n);break;
    case 'photo':$('detailImg').src=img(n);break;
    case 'favorite':await savedToggle('favorites',n);break;
@@ -350,12 +413,12 @@ document.addEventListener('click',async e=>{
    case 'report':if(requireLogin(()=>renderSupport(n)))renderSupport(n);break;
    case 'edit':
     if(!requireLogin(()=>document.querySelector('[data-action="edit"][data-id="'+n+'"]')?.click()))break;
-    {const item=await api('/items/'+n);if(item.user_id!==state.user.id&&state.user.role!=='admin')throw new Error('لا تملكين هذا الإعلان');state.page='new';state.view++;updateNav();closeModal();renderListingForm(item);window.scrollTo({top:0});}break;
+    {const item=await api('/items/'+n);if(item.user_id!==state.user.id&&state.user.role!=='admin')throw new Error('لا تملكين هذا الإعلان');recordRoute('new',null,false);state.page='new';state.view++;updateNav();closeModal();renderListingForm(item);window.scrollTo({top:0});}break;
    case 'set-status':await api('/items/'+n+'/status','PATCH',{status:b.dataset.status});toast('تم تحديث حالة القطعة');await go('mine');break;
    case 'delete':if(confirm('هل تريدين حذف الإعلان؟ ستبقى المحادثات السابقة محفوظة.')){await api('/items/'+n,'DELETE');toast('تم حذف الإعلان');await go('mine')}break;
    case 'logout':await disablePush(true);stopLive();await api('/logout','POST');state.user=null;state.pending=null;state.items.clear();state.favorites.clear();state.bag.clear();await go('home');toast('تم تسجيل الخروج');break;
-   case 'thread':state.chatContext=null;await openThread(n);break;
-   case 'chat-back':threadOpening++;state.threadId=null;state.threadSignature=null;$('chatShell').classList.remove('chat-open');drawThreads();break;
+   case 'thread':state.chatContext=null;await go('chat',n);break;
+   case 'chat-back':threadOpening++;await go('chat',null,{replace:true});break;
    case 'older':await loadOlder();break;
    case 'admin-tab':state.adminTab=b.dataset.value;await go('admin');break;
    case 'admin-user':if(confirm('هل تريد تغيير حالة هذا الحساب؟')){await api('/admin/users/'+n,'PATCH',{status:b.dataset.status});toast('تم تحديث الحساب');await go('admin')}break;
@@ -364,7 +427,7 @@ document.addEventListener('click',async e=>{
   }
  }catch(e){toast(errMsg(e),true)}finally{b.disabled=false}
 });
-modal.addEventListener('click',e=>{if(e.target===modal)closeModal()});
+modal.addEventListener('click',e=>{if(e.target===modal)dismissDetail()});
 modal.addEventListener('close',()=>{modalContent.replaceChildren();if(state.user===null)state.pending=null});
 document.querySelector('.brand').addEventListener('click',e=>{e.preventDefault();for(const k of filterKeys)state[k]='';state.pageNo=1;go('home')});
 function dataOf(form){return Object.fromEntries(new FormData(form))}
@@ -402,8 +465,8 @@ document.addEventListener('submit',async e=>{
  try{
   const d=dataOf(f);
   switch(f.id){
-   case 'quickSearch':state.q=d.q;state.pageNo=1;state.category='';state.location='';await go('home');break;
-   case 'filterForm':for(const k of filterKeys){if(k!=='category')state[k]=d[k]||''}state.pageNo=1;await go('home');break;
+   case 'quickSearch':state.q=d.q;state.pageNo=1;state.category='';state.location='';await go('search');break;
+   case 'filterForm':for(const k of filterKeys){if(k!=='category')state[k]=d[k]||''}state.pageNo=1;await go('search');break;
    case 'authForm':{
     const data=await api(f.dataset.register==='true'?'/register':'/login','POST',{...d,turnstile:f.dataset.turnstile||''});
     state.user=data.user;const pending=state.pending;state.pending=null;closeModal();updateNav();
@@ -438,13 +501,18 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&e.target.matches('#composer textarea')){e.preventDefault();e.target.form.requestSubmit()}});
 (async()=>{
  try{Object.assign(config,await api('/config'));if(config.categories?.length)categories=config.categories;state.user=(await api('/me')).user;updateNav();await syncSaved()}catch(e){toast(errMsg(e),true)}
- const params=new URLSearchParams(location.search);await go('home');
+ const params=new URLSearchParams(location.search);
+ const page=params.get('page');
+ if(page==='search')restoreSearch(params);
+ await go(['home','search'].includes(page)?page:'home',null,{readHistory:true});
+ recordRoute(state.page,null,true);
  if(params.get('seller')&&/^\d+$/.test(params.get('seller')))await go('seller',Number(params.get('seller')));
  else if(params.get('item')&&/^\d+$/.test(params.get('item')))try{await openDetail(Number(params.get('item')))}catch(e){toast(errMsg(e),true)}
  else if(params.get('chat')&&/^\d+$/.test(params.get('chat')))await go('chat',Number(params.get('chat')));
  else if(params.has('notifications'))await go('notifications');
  else if(params.has('support'))await go('support');
- if(params.has('signedin')){toast('تم تسجيل الدخول');history.replaceState({},'',location.pathname)}
+ else if(page&&Object.hasOwn(pageNames,page))await go(page);
+ if(params.has('signedin')){toast('تم تسجيل الدخول');recordRoute(state.page,state.threadId??state.sellerId??null,true)}
  connectLive();await poll();
  try{if(sessionStorage.getItem('wesam-visit')!==new Date().toISOString().slice(0,10)){sessionStorage.setItem('wesam-visit',new Date().toISOString().slice(0,10));api('/visit','POST',{}).catch(()=>{})}}catch{}
  if(state.user)api('/presence','POST',{}).catch(()=>{});

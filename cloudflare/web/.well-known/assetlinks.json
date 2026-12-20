@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.wesamfashion.jordan",
+      "sha256_cert_fingerprints": [
+        "BA:0D:5F:E8:32:CD:A0:FB:F2:41:7F:90:41:A7:9E:7B:D3:52:8E:37:E0:40:92:FF:06:C3:B0:58:BB:D5:18:49"
+      ]
+    }
+  }
+]
