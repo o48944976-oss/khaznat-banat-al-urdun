@@ -12,21 +12,20 @@
 <body class="app-shell">
  <header class="topbar">
   <a href="#home" class="brand"><span class="brandmark" aria-hidden="true">WF</span><span class="brand-name" dir="ltr">WESAM <strong>FASHION</strong><small>Jordan Girls’ Closet</small></span></a>
-  <form id="quickSearch" class="top-search"><span aria-hidden="true">⌕</span><input name="q" aria-label="ابحثي عن قطعة" placeholder="ابحثي عن فستان، جاكيت، حقيبة..."><button>بحث</button></form>
   <div class="top-actions">
-   <button class="app-icon-button" data-action="go" data-page="favorites" aria-label="المفضلة"><span aria-hidden="true">♡</span></button>
-   <button class="app-icon-button notification-button" data-action="go" data-page="notifications" aria-label="الإشعارات"><span aria-hidden="true">♧</span><i id="noticeTop" class="count" hidden></i></button>
+   <button class="app-icon-button" data-action="go" data-page="favorites" aria-label="المفضلة"><span class="ui-icon icon-heart" aria-hidden="true"></span></button>
+   <button class="app-icon-button notification-button" data-action="go" data-page="notifications" aria-label="الإشعارات"><span class="ui-icon icon-bell" aria-hidden="true"></span><i id="noticeTop" class="count" hidden></i></button>
   </div>
  </header>
  <div class="layout">
   <main id="main" tabindex="-1"><div class="loading">جارٍ تحميل السوق…</div></main>
  </div>
  <nav class="app-nav" id="appNav" aria-label="التنقل الأساسي">
-  <button data-action="go" data-page="home" aria-current="page"><span class="tab-icon" aria-hidden="true">⌂</span><span>السوق</span></button>
-  <button data-action="go" data-page="search"><span class="tab-icon" aria-hidden="true">⌕</span><span>بحث</span></button>
-  <button data-action="go" data-page="new" class="publish-tab"><span class="tab-icon" aria-hidden="true">+</span><span>أضيفي إعلان</span></button>
-  <button data-action="go" data-page="chat" id="topChat"><span class="tab-icon" aria-hidden="true">▤</span><span>المحادثات</span><i id="unreadTop" class="count" hidden></i></button>
-  <button data-action="go" data-page="account" id="accountButton"><span class="tab-icon" aria-hidden="true">◉</span><span>حسابي</span></button>
+  <button data-action="go" data-page="home" aria-current="page"><span class="tab-icon"><span class="ui-icon icon-home" aria-hidden="true"></span></span><span>السوق</span></button>
+  <button data-action="go" data-page="search"><span class="tab-icon"><span class="ui-icon icon-search" aria-hidden="true"></span></span><span>بحث</span></button>
+  <button data-action="go" data-page="new" class="publish-tab"><span class="tab-icon"><span class="ui-icon icon-plus" aria-hidden="true"></span></span><span>أضيفي إعلان</span></button>
+  <button data-action="go" data-page="chat" id="topChat"><span class="tab-icon"><span class="ui-icon icon-chat" aria-hidden="true"></span></span><span>المحادثات</span><i id="unreadTop" class="count" hidden></i></button>
+  <button data-action="go" data-page="account" id="accountButton"><span class="tab-icon"><span class="ui-icon icon-person" aria-hidden="true"></span></span><span>حسابي</span></button>
  </nav>
  <dialog id="modal"><div id="modalContent"></div></dialog>
  <div id="toast" class="toast" role="status" aria-live="polite"></div>
