@@ -122,6 +122,7 @@ async function handle(req,env,ctx){
    if(!['GET','HEAD'].includes(m))fail(405,'طلب غير مدعوم');
    const file=Object.hasOwn(ASSETS,p)?ASSETS[p]:null;if(!file)fail(404,'الصفحة غير موجودة');
    const headers={...security,'Content-Type':file.type,'Cache-Control':'no-cache',ETag:file.etag,...(p==='/sw.js'?{'Service-Worker-Allowed':'/'}:{})};
+   if(file.disposition)headers['Content-Disposition']=file.disposition;
    if(hasETag(req,file.etag))return new Response(null,{status:304,headers});
    const asset=m==='HEAD'?null:file.gzip?new Blob([Buffer.from(file.body,'base64')]).stream().pipeThrough(new DecompressionStream('gzip')):file.base64?Buffer.from(file.body,'base64'):file.body;
    return new Response(asset,{headers});
