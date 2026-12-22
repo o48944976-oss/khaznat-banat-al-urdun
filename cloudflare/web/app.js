@@ -4,6 +4,7 @@ let categories=['فساتين','بلوزات وقمصان','بناطيل وتن�
 const conditions=['جديدة','شبه جديدة','جيدة','مستعملة'];
 const states={active:'متاحة',sold:'مباعة',hidden:'مخفي من الإدارة',deleted:'محذوف',reserved:'محجوزة',pending:'قيد المراجعة',rejected:'تحتاج تعديل'};
 const itemStatus=i=>i.status==='active'?(i.review==='pending'?'pending':i.review==='rejected'?'rejected':i.reserved?'reserved':'active'):i.status;
+const canManageMarket=user=>user?.role==='admin'||user?.moderator===true;
 const config={oauth:{},governorates:[],cities:[],categoryTree:[],otp:false,push:null,live:false,review_required:true};
 const pageNames={favorites:'المفضلة',bag:'حقيبتي',mine:'إعلاناتي',new:'إضافة إعلان',chat:'المحادثات',account:'حسابي','account-settings':'إعدادات الحساب',support:'المساعدة والإبلاغ',admin:'لوحة الإدارة',notifications:'التنبيهات',seller:'خزانة البائعة',following:'المتابعات',alerts:'التنبيهات والبحوث'};
 const state={user:null,page:'home',q:'',category:'',sort:'',location:'',governorate:'',adminQuery:'',pageNo:1,condition:'',size:'',brand:'',color:'',neighborhood:'',min_price:'',max_price:'',delivery:'',verified:'',sellerId:null,chatContext:null,favorites:new Set(),bag:new Set(),items:new Map(),threadId:null,threadSignature:null,older:[],threads:[],adminTab:'users',pending:null,view:0};
@@ -75,10 +76,17 @@ function head(title,desc=''){return '<div class="page-head"><h1>'+esc(title)+'</
 function empty(title,desc='',cta=false){return '<div class="empty"><h3>'+esc(title)+'</h3><p>'+esc(desc)+'</p>'+(cta?'<button class="btn primary" data-action="go" data-page="home">تصفحي السوق</button>':'')+'</div>'}
 function action(name,text,id,cls='btn outline',extra=''){return '<button class="'+cls+'" data-action="'+name+'" data-id="'+Number(id)+'" '+extra+'>'+esc(text)+'</button>'}
 function requireLogin(cb){if(state.user){return true}state.pending=cb;showAuth();return false}
+function authPasswordField(register){
+ const autocomplete=register?'new-password':'current-password';
+ const minimum=register?' minlength="10"':'';
+ return '<div class="field"><label for="f-password">كلمة المرور</label><div class="auth-password-control">'+
+  '<input id="f-password" name="password" type="password" required maxlength="128"'+minimum+' autocomplete="'+autocomplete+'" autocapitalize="none" spellcheck="false">'+
+  '<button type="button" class="btn outline" data-action="toggle-auth-password" aria-controls="f-password">إظهار</button></div></div>';
+}
 function showAuth(register=false){
  const title=register?'أنشئي حسابك':'أهلاً بعودتك';
  const social=[['google','Google','G'],['facebook','Facebook','f']].map(([provider,name,icon])=>'<button type="button" class="btn outline" data-action="oauth" data-value="'+provider+'" '+(config.oauth[provider]?'':'disabled')+'><span class="social-icon provider-'+provider+'">'+icon+'</span> متابعة باستخدام '+name+(config.oauth[provider]?'':'<small>قريباً</small>')+'</button>').join('');
- setModal('<div class="modal-head"><h2>'+title+'</h2><p class="muted">'+(register?'انضمي إلى مجتمع خزانة بنات الأردن.':'سجلي الدخول لإضافة الإعلانات والتواصل.')+'</p></div><div class="social-options">'+social+'</div><div class="form-note">أو تابعي برقم موبايل أردني</div><form id="authForm" data-register="'+register+'"><div class="form-grid">'+(register?field('الاسم الظاهر','name','','text','required minlength="2" maxlength="60" autocomplete="name"')+field('رقم الموبايل الأردني','phone','','tel','required dir="ltr" autocomplete="tel" placeholder="07XXXXXXXX"')+(!config.otp?'<p class="form-note full">يبقى الرقم خاصًا. ملكية الرقم غير موثّقة.</p>':'')+(config.otp?'<div class="field"><label>رمز التحقق</label><input name="otp" maxlength="10" inputmode="numeric" required><button type="button" class="btn outline" data-action="send-otp">إرسال رمز SMS</button></div>':'')+field('المدينة (اختياري)','location','','text','maxlength="80"'):field('رقم الهاتف أو البريد السابق','identifier','','text','required autocomplete="username"'))+field('كلمة المرور','password','','password','required maxlength="128" '+(register?'minlength="10" autocomplete="new-password"':'autocomplete="current-password"'))+'</div>'+(register&&config.turnstile?'<div id="humanCheck"></div>':'')+'<div class="form-error" aria-live="polite"></div><div class="form-actions"><button class="btn primary">'+(register?'إنشاء حساب':'تسجيل الدخول')+'</button></div></form><div class="modal-switch"><small>'+(register?'لديك حساب؟':'ليس لديك حساب؟')+'</small><button data-action="auth-switch" data-register="'+!register+'">'+(register?'سجلي الدخول':'إنشاء حساب')+'</button></div>'+(!register?'<div class="modal-switch"><button data-action="recover">نسيت كلمة المرور؟</button></div>':''));
+ setModal('<div class="modal-head"><h2>'+title+'</h2><p class="muted">'+(register?'انضمي إلى مجتمع خزانة بنات الأردن.':'سجلي الدخول لإضافة الإعلانات والتواصل.')+'</p></div><div class="social-options">'+social+'</div><div class="form-note">أو تابعي برقم موبايل أردني</div><form id="authForm" data-register="'+register+'"><div class="form-grid">'+(register?field('الاسم الظاهر','name','','text','required minlength="2" maxlength="60" autocomplete="name"')+field('رقم الموبايل الأردني','phone','','tel','required dir="ltr" autocomplete="tel" placeholder="07XXXXXXXX"')+(!config.otp?'<p class="form-note full">يبقى الرقم خاصًا. ملكية الرقم غير موثّقة.</p>':'')+(config.otp?'<div class="field"><label>رمز التحقق</label><input name="otp" maxlength="10" inputmode="numeric" required><button type="button" class="btn outline" data-action="send-otp">إرسال رمز SMS</button></div>':'')+field('المدينة (اختياري)','location','','text','maxlength="80"'):field('رقم الهاتف أو البريد السابق','identifier','','text','required autocomplete="username"'))+authPasswordField(register)+'</div>'+(register&&config.turnstile?'<div id="humanCheck"></div>':'')+'<div class="form-error" aria-live="polite"></div><div class="form-actions"><button class="btn primary">'+(register?'إنشاء حساب':'تسجيل الدخول')+'</button></div></form><div class="modal-switch"><small>'+(register?'لديك حساب؟':'ليس لديك حساب؟')+'</small><button data-action="auth-switch" data-register="'+!register+'">'+(register?'سجلي الدخول':'إنشاء حساب')+'</button></div>'+(!register?'<div class="modal-switch"><button data-action="recover">نسيت كلمة المرور؟</button></div>':''));
  modalContent.querySelector('.modal-inner').insertAdjacentHTML('beforeend','<p class="auth-policy"><a href="/policies.html">الخصوصية والشروط</a></p>');
  if(register&&config.turnstile)renderTurnstile();
 }
@@ -110,7 +118,7 @@ function recordRoute(page,key,replace){
 async function go(page,thread=null,{readHistory=false,replace=false}={}){
  if(!Object.hasOwn(pageNames,page)&&!['home','search'].includes(page))page='home';
  if(!['home','search','seller'].includes(page)&&!state.user){requireLogin(()=>go(page,thread));return}
- if(page==='admin'&&state.user.role!=='admin'&&!state.user.moderator){toast('هذه الصفحة للإدارة فقط',true);return}
+ if(page==='admin'&&!canManageMarket(state.user)){toast('هذه الصفحة للإدارة فقط',true);return}
  if(!readHistory)recordRoute(page,thread,replace);
  state.page=page;state.view++;state.threadId=page==='chat'?thread:null;if(page==='seller')state.sellerId=thread||state.sellerId;state.threadSignature=null;state.older=[];state.olderHasMore=false;state.threads=[];
  document.body.dataset.page=page;updateNav();closeModal();window.scrollTo({top:0});
@@ -262,12 +270,12 @@ function accountShortcut(page,title,icon){
  return '<button type="button" data-action="go" data-page="'+page+'">'+uiIcon(icon)+'<span>'+title+'</span></button>';
 }
 function accountSessionActions(){
- return '<section class="account-session-actions" aria-label="إدارة جلسة الدخول"><button type="button" class="btn outline" data-action="switch-account">تبديل الحساب</button><button type="button" class="btn danger" data-action="logout">تسجيل الخروج</button></section>';
+ const admin=canManageMarket(state.user)?'<button type="button" class="btn primary" data-action="go" data-page="admin">لوحة الإدارة</button>':'';
+ return '<section class="account-session-actions" aria-label="إدارة الحساب">'+admin+'<button type="button" class="btn outline" data-action="switch-account">تبديل الحساب</button><button type="button" class="btn danger" data-action="logout">تسجيل الخروج</button></section>';
 }
 function renderAccount(){
  const u=state.user;
  const repertoire=[['account-settings','إعدادات الحساب','gear'],['notifications','التنبيهات','bell'],['bag','حقيبتي','bag'],['following','المتابعات','person'],['alerts','البحوث المحفوظة','search'],['support','المساعدة والإبلاغ','help']];
- if(u.role==='admin'||u.moderator)repertoire.push(['admin','لوحة الإدارة','grid']);
  main.innerHTML='<section class="account-overview">'+avatar(u)+'<div><h1>'+esc(u.name)+'</h1><p>'+esc(u.location||'الأردن')+'</p></div>'+
   '<button type="button" class="btn outline" data-action="seller" data-id="'+u.id+'">خزانتي العامة</button></section>'+
   accountSessionActions()+'<div class="account-shortcuts">'+accountShortcut('mine','إعلاناتي','coat')+accountShortcut('favorites','المفضلة','heart')+accountShortcut('chat','المحادثات','chat')+'</div>'+
@@ -446,6 +454,13 @@ document.addEventListener('click',async e=>{
     await go(b.dataset.page);break;
    case 'account':state.user?await go('account'):showAuth();break;
    case 'oauth':if(config.oauth[b.dataset.value])location.assign('/api/oauth/'+b.dataset.value+'/start');break;
+   case 'toggle-auth-password':{
+    const input=$('f-password');
+    const show=input.type==='password';
+    input.type=show?'text':'password';
+    b.textContent=show?'إخفاء':'إظهار';
+    break;
+   }
    case 'send-otp':{const phone=$('authForm')?.elements.phone?.value;if(!phone)throw new Error('أدخلي رقم الهاتف');await api('/otp/send','POST',{phone});toast('تم إرسال الرمز');break}
    case 'seller':await go('seller',n);break;
    case 'go-account':await go('account');break;
