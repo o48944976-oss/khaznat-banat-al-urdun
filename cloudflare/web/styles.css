@@ -172,6 +172,8 @@ html:has(.app-shell){overflow-x:clip}
 .account-overview div{flex:1;min-width:0}
 .account-overview h1{margin:0;font-size:23px;overflow-wrap:anywhere}
 .account-overview p{margin:4px 0 0;font-size:13px;color:#74584a}
+.account-session-actions{display:flex;flex-wrap:wrap;gap:10px;margin-block:0 16px}
+.account-settings-actions{flex-wrap:wrap}
 .account-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-block:14px 18px}
 .account-shortcuts button{display:grid;justify-items:center;gap:8px;border:1px solid var(--app-border);background:var(--app-paper);padding:13px 4px;border-radius:15px;color:#684533;font:inherit;font-size:13px;cursor:pointer}
 .account-shortcuts .ui-icon{width:22px;height:22px}

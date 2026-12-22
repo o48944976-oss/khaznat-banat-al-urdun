@@ -29,6 +29,7 @@ function updateNav(){
  }
 
 
+ $('accountLabel').textContent=state.user?'حسابي':'تسجيل الدخول';
  if(!state.user){updateUnread(0);updateNotices(0)}
 }
 function updateNotices(n){const el=$('noticeTop');el.hidden=!n;el.textContent=n>99?'99+':n}
@@ -260,18 +261,21 @@ async function openDetail(n,pushHistory=true){
 function accountShortcut(page,title,icon){
  return '<button type="button" data-action="go" data-page="'+page+'">'+uiIcon(icon)+'<span>'+title+'</span></button>';
 }
+function accountSessionActions(){
+ return '<section class="account-session-actions" aria-label="إدارة جلسة الدخول"><button type="button" class="btn outline" data-action="switch-account">تبديل الحساب</button><button type="button" class="btn danger" data-action="logout">تسجيل الخروج</button></section>';
+}
 function renderAccount(){
  const u=state.user;
  const repertoire=[['account-settings','إعدادات الحساب','gear'],['notifications','التنبيهات','bell'],['bag','حقيبتي','bag'],['following','المتابعات','person'],['alerts','البحوث المحفوظة','search'],['support','المساعدة والإبلاغ','help']];
  if(u.role==='admin'||u.moderator)repertoire.push(['admin','لوحة الإدارة','grid']);
  main.innerHTML='<section class="account-overview">'+avatar(u)+'<div><h1>'+esc(u.name)+'</h1><p>'+esc(u.location||'الأردن')+'</p></div>'+
   '<button type="button" class="btn outline" data-action="seller" data-id="'+u.id+'">خزانتي العامة</button></section>'+
-  '<div class="account-shortcuts">'+accountShortcut('mine','إعلاناتي','coat')+accountShortcut('favorites','المفضلة','heart')+accountShortcut('chat','المحادثات','chat')+'</div>'+
+  accountSessionActions()+'<div class="account-shortcuts">'+accountShortcut('mine','إعلاناتي','coat')+accountShortcut('favorites','المفضلة','heart')+accountShortcut('chat','المحادثات','chat')+'</div>'+
   '<section class="account-directory" aria-label="خيارات الحساب">'+repertoire.map(([page,title,icon])=>accountShortcut(page,title,icon)).join('')+
   '<a href="/policies.html">'+uiIcon('file')+'<span>سياسات السوق</span></a></section>';
 }
 function renderAccountSettings(){
- const u=state.user;main.innerHTML='<button data-action="go" data-page="account" class="screen-back">‹ حسابي</button>'+head('إعدادات الحساب')+'<div class="account-grid"><form class="panel" id="profileForm"><h2>البيانات الشخصية</h2><div class="profile-intro">'+avatar(u)+'<p class="muted">عضوة منذ '+esc(new Date(u.created_at).toLocaleDateString('ar-JO',{month:'long',year:'numeric'}))+'</p></div><div class="form-grid"><div class="field"><label for="profileAvatar">صورة الحساب العامة</label><input id="profileAvatar" type="file" accept="image/*"></div>'+(u.avatar?'<label class="checkrow"><input type="checkbox" name="removeAvatar"> إزالة الصورة الحالية</label>':'')+''+field('الاسم الظاهر','name',u.name,'text','required minlength="2" maxlength="60"')+field('المدينة','location',u.location,'text','maxlength="80"')+textarea('نبذة عن خزانتك','bio',u.bio,'maxlength="300"')+field('رقم الهاتف','phone',u.phone,'tel','disabled')+field('البريد الإلكتروني','email',u.email,'email','disabled')+'</div><p class="form-error"></p><button class="btn primary">حفظ البيانات</button></form><form class="panel" id="passwordForm"><h2>تغيير كلمة المرور</h2><div class="form-grid">'+field('كلمة المرور الحالية','currentPassword','','password','required autocomplete="current-password"')+field('كلمة المرور الجديدة','newPassword','','password','required minlength="10" maxlength="128" autocomplete="new-password"')+'</div><p class="form-error"></p><button class="btn primary">حفظ كلمة المرور</button></form></div><div class="panel recovery-panel"><h3>رمز استعادة الحساب</h3><p class="muted">أنشئي رمزاً احتياطياً واحفظيه في مكان آمن؛ يمكن استخدامه مرة واحدة إذا نسيتِ كلمة المرور.</p><button class="btn outline" data-action="create-recovery">إنشاء رمز استعادة</button></div><div class="form-actions"><button class="btn outline" data-action="seller" data-id="'+u.id+'">عرض خزانتي العامة</button><button class="btn outline" data-action="push-enable">تفعيل إشعارات الهاتف</button><button class="btn outline" data-action="push-disable">إيقاف الإشعارات</button><button class="btn outline" data-action="blocked-list">المحظورون</button>'+(u.role!=='admin'?'<button class="btn outline" data-action="privacy-request">طلب حذف الحساب</button>':'')+'<button class="btn danger" data-action="logout">تسجيل الخروج</button></div>';if(!u.password_login){$('passwordForm')?.remove();document.querySelector('.recovery-panel')?.remove()}
+ const u=state.user;main.innerHTML='<button data-action="go" data-page="account" class="screen-back">‹ حسابي</button>'+head('إعدادات الحساب')+accountSessionActions()+'<div class="account-grid"><form class="panel" id="profileForm"><h2>البيانات الشخصية</h2><div class="profile-intro">'+avatar(u)+'<p class="muted">عضوة منذ '+esc(new Date(u.created_at).toLocaleDateString('ar-JO',{month:'long',year:'numeric'}))+'</p></div><div class="form-grid"><div class="field"><label for="profileAvatar">صورة الحساب العامة</label><input id="profileAvatar" type="file" accept="image/*"></div>'+(u.avatar?'<label class="checkrow"><input type="checkbox" name="removeAvatar"> إزالة الصورة الحالية</label>':'')+''+field('الاسم الظاهر','name',u.name,'text','required minlength="2" maxlength="60"')+field('المدينة','location',u.location,'text','maxlength="80"')+textarea('نبذة عن خزانتك','bio',u.bio,'maxlength="300"')+field('رقم الهاتف','phone',u.phone,'tel','disabled')+field('البريد الإلكتروني','email',u.email,'email','disabled')+'</div><p class="form-error"></p><button class="btn primary">حفظ البيانات</button></form><form class="panel" id="passwordForm"><h2>تغيير كلمة المرور</h2><div class="form-grid">'+field('كلمة المرور الحالية','currentPassword','','password','required autocomplete="current-password"')+field('كلمة المرور الجديدة','newPassword','','password','required minlength="10" maxlength="128" autocomplete="new-password"')+'</div><p class="form-error"></p><button class="btn primary">حفظ كلمة المرور</button></form></div><div class="panel recovery-panel"><h3>رمز استعادة الحساب</h3><p class="muted">أنشئي رمزاً احتياطياً واحفظيه في مكان آمن؛ يمكن استخدامه مرة واحدة إذا نسيتِ كلمة المرور.</p><button class="btn outline" data-action="create-recovery">إنشاء رمز استعادة</button></div><div class="form-actions account-settings-actions"><button class="btn outline" data-action="seller" data-id="'+u.id+'">عرض خزانتي العامة</button><button class="btn outline" data-action="push-enable">تفعيل إشعارات الهاتف</button><button class="btn outline" data-action="push-disable">إيقاف الإشعارات</button><button class="btn outline" data-action="blocked-list">المحظورون</button>'+(u.role!=='admin'?'<button class="btn outline" data-action="privacy-request">طلب حذف الحساب</button>':'')+'</div>';if(!u.password_login){$('passwordForm')?.remove();document.querySelector('.recovery-panel')?.remove()}
 }
 function renderSupport(itemId=null,pairId=null,reportedUser=null){
  const html='<form id="reportForm" data-id="'+(itemId||0)+'" data-pair="'+(pairId||0)+'" data-reported="'+(reportedUser||0)+'" class="'+(itemId?'':'panel')+'"><div class="form-grid">'+field('الموضوع','subject',itemId?'بلاغ عن إعلان':'','text','required minlength="2" maxlength="120"')+textarea('التفاصيل','body','','required minlength="3" maxlength="2000"')+'</div><p class="form-error"></p><button class="btn primary">إرسال للإدارة</button></form>';
@@ -426,6 +430,7 @@ async function startChat(n){
  if(!requireLogin(()=>startChat(n)))return;
  const {id,item_id}=await api('/conversations','POST',{item_id:n});state.chatContext=item_id;await go('chat',id)
 }
+let endingSession=false;
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-action]');if(!b)return;
  const n=Number(b.dataset.id||0),act=b.dataset.action;
@@ -436,6 +441,7 @@ document.addEventListener('click',async e=>{
  try{
   switch(act){
    case 'go':
+    await initialNavigation;
     if(b.dataset.page==='home')restoreSearch(new URLSearchParams());
     await go(b.dataset.page);break;
    case 'account':state.user?await go('account'):showAuth();break;
@@ -503,7 +509,17 @@ document.addEventListener('click',async e=>{
     {const item=await api('/items/'+n);if(item.user_id!==state.user.id&&state.user.role!=='admin')throw new Error('لا تملكين هذا الإعلان');recordRoute('new',null,false);state.page='new';document.body.dataset.page='new';state.view++;updateNav();closeModal();renderListingForm(item);window.scrollTo({top:0});}break;
    case 'set-status':await api('/items/'+n+'/status','PATCH',{status:b.dataset.status});toast('تم تحديث حالة القطعة');await go('mine');break;
    case 'delete':if(confirm('هل تريدين حذف الإعلان؟ ستبقى المحادثات السابقة محفوظة.')){await api('/items/'+n,'DELETE');toast('تم حذف الإعلان');await go('mine')}break;
-   case 'logout':await disablePush(true);stopLive();await api('/logout','POST');state.user=null;state.pending=null;state.items.clear();state.favorites.clear();state.bag.clear();await go('home');toast('تم تسجيل الخروج');break;
+   case 'logout':
+   case 'switch-account':
+    if(endingSession)break;
+    endingSession=true;
+    try{
+     await disablePush(true);
+     await api('/logout','POST');
+     stopLive();
+     location.replace(act==='switch-account'?'/?page=account&signedout=1':'/?signedout=1');
+    }catch(err){endingSession=false;throw err}
+    break;
    case 'thread':state.chatContext=null;await go('chat',n);break;
    case 'chat-back':threadOpening++;await go('chat',null,{replace:true});break;
    case 'older':await loadOlder();break;
@@ -586,8 +602,16 @@ document.addEventListener('submit',async e=>{
  }catch(x){if(f.id==='authForm'&&config.turnstile&&window.turnstile){try{window.turnstile.reset();f.dataset.turnstile=''}catch{}}if(error)error.textContent=errMsg(x);else toast(errMsg(x),true)}finally{if(btn)btn.disabled=false}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&e.target.matches('#composer textarea')){e.preventDefault();e.target.form.requestSubmit()}});
-(async()=>{
- try{Object.assign(config,await api('/config'));if(config.categories?.length)categories=config.categories;state.user=(await api('/me')).user;updateNav();await syncSaved()}catch(e){toast(errMsg(e),true)}
+const initialNavigation=(async()=>{
+ const [settings,account]=await Promise.allSettled([api('/config'),api('/me')]);
+ if(settings.status==='fulfilled'){
+  Object.assign(config,settings.value);
+  if(config.categories?.length)categories=config.categories;
+ }else toast(errMsg(settings.reason),true);
+ if(account.status==='fulfilled')state.user=account.value.user;
+ else toast(errMsg(account.reason),true);
+ updateNav();
+ try{await syncSaved()}catch(e){toast(errMsg(e),true)}
  const params=new URLSearchParams(location.search);
  const page=params.get('page');
  if(page==='search')restoreSearch(params);
@@ -600,6 +624,10 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&e.targe
  else if(params.has('support'))await go('support');
  else if(page&&Object.hasOwn(pageNames,page))await go(page);
  if(params.has('signedin')){toast('تم تسجيل الدخول');recordRoute(state.page,state.threadId??state.sellerId??null,true)}
+ if(params.has('signedout')&&!state.user)toast('تم تسجيل الخروج');
+})();
+(async()=>{
+ await initialNavigation;
  connectLive();await poll();
  try{if(sessionStorage.getItem('wesam-visit')!==new Date().toISOString().slice(0,10)){sessionStorage.setItem('wesam-visit',new Date().toISOString().slice(0,10));api('/visit','POST',{}).catch(()=>{})}}catch{}
  if(state.user)api('/presence','POST',{}).catch(()=>{});
